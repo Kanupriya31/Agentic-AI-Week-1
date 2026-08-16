@@ -198,18 +198,6 @@ TrueUp is provided as a functional prototype. The following limitations are stat
 - **Certificate file hashing requires a secure browser context.** The SHA-256 hash used in the reconciliation certificate is computed via the browser's native Web Crypto API, which requires a secure context (satisfied by both a local file context and HTTPS). Where unavailable, the certificate states this explicitly rather than omitting the field silently. The hash attests to the bytes loaded into the browser session; it does not constitute an external chain-of-custody record.
 - **Validation to date is synthetic.** The application has been validated through automated functional testing, an independently constructed blind adversarial dataset, and a large-scale synthetic performance benchmark. It has not yet been validated against production data, which may exhibit correlations and irregularities not represented in synthetic testing.
 
-## Demonstration Script
-
-A representative walkthrough, suitable for a live demonstration in approximately sixty seconds:
-
-1. Load the sample dataset; enable many-to-one matching and rule-based matching; execute reconciliation.
-2. Review the match-rate summary and the diagnostic panel.
-3. Select a correction on the sign-convention finding; review the per-row selection; apply the correction and observe the scoreboard update immediately.
-4. Export the corrected file and the original file, and review the applied changes.
-5. Review the many-to-one matching result, illustrating automated resolution of a bulk-payment scenario.
-6. Generate and review the reconciliation certificate.
-7. Toggle the theme and save the current configuration as a profile.
-
 ## Technical Documentation
 
 Detailed engineering rationale — including the design considerations behind the transformation layer, the diagnostic engine, many-to-one matching, rule-based matching, the data correction workflow, and the reconciliation certificate — is provided in `TECHNICAL_DOCUMENTATION.md`.
