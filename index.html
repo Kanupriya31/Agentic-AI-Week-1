@@ -1,0 +1,2656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TrueUp — reconciliation that tells you why</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232a78d6'/%3E%3Cpath d='M9 17l5 5 9-11' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script>
+  // Resolve theme before first paint to avoid a flash of the wrong theme.
+  (function(){
+    try{
+      var saved = localStorage.getItem('trueup_theme');
+      var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+    }catch(e){ document.documentElement.setAttribute('data-theme','light'); }
+  })();
+</script>
+<style>
+  :root{
+    color-scheme: light;
+    /* Ink / surface / border — neutral system, from the validated chart-chrome
+       reference (dataviz skill: references/palette.md). Warm-neutral, not
+       blue-tinted — this is what keeps the interface from reading as a
+       generic "startup navy" template. */
+    --ink:#0b0b0b; --ink-2:#52514e; --ink-3:#898781;
+    --page:#f9f9f7; --surface:#fcfcfb; --surface-2:#f1f0eb;
+    --border:#e4e2da; --border-strong:#d2cfc4;
+    --navy:#0b0b0b; --navy-soft:#1d1c19;
+    /* Accent — validated categorical slot 1 (blue). One accent hue, used
+       sparingly, never as a gradient. */
+    --teal:#2a78d6; --teal-dark:#184f95; --teal-light:#d8e8fb;
+    /* Categorical slot 7 (violet) — reserved for the many-to-one bucket only. */
+    --m2o:#4a3aa7; --m2o-bg:#f2f0fa;
+    /* Status — fixed scale, reserved meaning, distinct from the accent.
+       Fill values are the validated status hexes (marks/badges, ≥3:1,
+       paired with icon+label); text roles below are darkened for
+       ≥4.5:1 running-text contrast on the light surface. */
+    --success:#0a7d0a; --success-fill:#0ca30c; --success-bg:#eaf7ea;
+    --warn:#93620a; --warn-fill:#fab219; --warn-bg:#fbf3e2;
+    --danger:#c23434; --danger-fill:#d03b3b; --danger-bg:#fbeceb;
+    --info:#184f95; --info-bg:#e9f1fc;
+    --radius:10px; --radius-lg:14px; --radius-sm:6px;
+    --shadow-sm:0 1px 2px rgba(11,11,11,.05);
+    --shadow:0 1px 2px rgba(11,11,11,.04), 0 8px 20px -12px rgba(11,11,11,.12);
+    --shadow-lg:0 20px 48px -20px rgba(11,11,11,.30);
+    --ease:cubic-bezier(.22,.75,.32,1);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+  }
+  [data-theme="dark"]{
+    color-scheme: dark;
+    --ink:#f5f5f3; --ink-2:#c3c2b7; --ink-3:#898781;
+    --page:#0c0c0b; --surface:#18181a; --surface-2:#1f2023;
+    --border:#2c2c2a; --border-strong:#3a3b3f;
+    --navy:#000000; --navy-soft:#0a0a0a;
+    --teal:#3987e5; --teal-dark:#8fbdf3; --teal-light:#16314f;
+    --m2o:#9085e9; --m2o-bg:#1c1830;
+    --success:#3ecf5f; --success-fill:#0ca30c; --success-bg:#0f2417;
+    --warn:#f0b429; --warn-fill:#fab219; --warn-bg:#2a2210;
+    --danger:#ef6b66; --danger-fill:#d03b3b; --danger-bg:#2a1615;
+    --info:#8fbdf3; --info-bg:#111d30;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.35);
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 8px 22px -12px rgba(0,0,0,.5);
+    --shadow-lg:0 20px 48px -20px rgba(0,0,0,.65);
+  }
+  /* Back-compat aliases: the app was written against --bg/--card/--card-2/
+     --text/--muted/--muted-2; keep those names live so every existing rule
+     (and every chart color the JS reads via var(--x)) keeps working
+     unchanged. */
+  :root{ --bg:var(--page); --card:var(--surface); --card-2:var(--surface-2); --text:var(--ink); --muted:var(--ink-2); --muted-2:var(--ink-3); }
+
+  *{box-sizing:border-box;}
+  html{scrollbar-gutter:stable;}
+  body{margin:0;background:var(--page);color:var(--ink);line-height:1.5;transition:background .25s var(--ease),color .25s var(--ease);}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px 90px;}
+  ::selection{background:var(--teal-light);color:var(--ink);}
+  :focus-visible{outline:2px solid var(--teal);outline-offset:2px;border-radius:4px;}
+  svg.ic{width:1em;height:1em;flex-shrink:0;vertical-align:-.15em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;}
+
+  header.top{background:var(--surface);border-bottom:1px solid var(--border);padding:22px 24px;}
+  header.top .wrap{padding:0;}
+  .brand-row{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;}
+  .brand{display:flex;align-items:center;gap:11px;}
+  .brand .mark{width:34px;height:34px;border-radius:9px;background:var(--teal);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+  .brand .mark svg{width:19px;height:19px;stroke:#fff;stroke-width:2.75;}
+  .brand h1{font-size:19px;margin:0;letter-spacing:-.02em;font-weight:700;color:var(--ink);}
+  .theme-toggle{display:flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--border-strong);color:var(--ink-2);border-radius:999px;padding:7px 12px;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s var(--ease),border-color .15s var(--ease);flex-shrink:0;}
+  .theme-toggle:hover{background:var(--surface-2);border-color:var(--ink-3);}
+  .theme-toggle svg{width:14px;height:14px;}
+  .tagline{font-size:15.5px;color:var(--ink);margin:16px 0 0;font-weight:500;letter-spacing:-.005em;}
+  .tagline b{color:var(--teal-dark);font-weight:700;}
+  [data-theme="dark"] .tagline b{color:var(--teal);}
+  .subline{font-size:13px;color:var(--ink-2);margin:6px 0 0;max-width:720px;}
+  .stepper{display:flex;gap:7px;margin-top:20px;flex-wrap:wrap;}
+  .stepper .pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:6px 13px;border-radius:999px;background:transparent;color:var(--ink-3);border:1px solid var(--border-strong);transition:all .2s var(--ease);font-weight:600;}
+  .stepper .pill.active{background:var(--teal);color:#fff;border-color:var(--teal);}
+  .stepper .pill.done{background:var(--teal-light);color:var(--teal-dark);border-color:transparent;}
+  [data-theme="dark"] .stepper .pill.done{color:var(--teal);}
+  .stepper .pill.done svg{width:11px;height:11px;}
+
+  section.step{margin-top:24px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:26px 28px;animation:stepIn .4s var(--ease);}
+  @keyframes stepIn{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:none;}}
+  section.step[hidden]{display:none;}
+  section.step h2{margin:0 0 4px;font-size:18px;letter-spacing:-.01em;}
+  section.step .step-desc{color:var(--muted);font-size:13.5px;margin:0 0 20px;}
+  .step-num{display:inline-flex;width:24px;height:24px;border-radius:50%;background:var(--navy);color:#fff;align-items:center;justify-content:center;font-size:12px;font-weight:700;margin-right:9px;}
+
+  .dropzones{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  @media (max-width:760px){.dropzones{grid-template-columns:1fr;}}
+  .dropzone{position:relative;border:2px dashed var(--border-strong);border-radius:var(--radius);padding:26px 20px;text-align:center;cursor:pointer;transition:border-color .18s var(--ease),background .18s var(--ease),transform .18s var(--ease);background:var(--card-2);}
+  .dropzone:hover{border-color:var(--teal);background:var(--teal-light);transform:translateY(-1px);}
+  .dropzone.drag{border-color:var(--teal);background:var(--teal-light);transform:scale(1.005);}
+  .dropzone .dz-label{font-weight:700;font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;}
+  .dropzone .dz-icon{width:30px;height:30px;margin:0 auto 10px;color:var(--muted-2);}
+  .dropzone .dz-icon svg{width:100%;height:100%;stroke-width:1.5;}
+  .dropzone .dz-file{font-size:13.5px;color:var(--text);font-weight:600;word-break:break-all;}
+  .dropzone .dz-hint{font-size:12px;color:var(--muted);margin-top:4px;}
+  .dropzone.loaded{border-style:solid;border-color:var(--success);background:var(--success-bg);}
+  .dropzone.loaded .dz-icon{color:var(--success);}
+  .dropzone input[type=file]{display:none;}
+
+  .sample-row{display:flex;align-items:center;gap:10px;margin-top:18px;padding-top:18px;border-top:1px dashed var(--border);flex-wrap:wrap;}
+  .sample-row span{font-size:12.5px;color:var(--muted);}
+
+  .btn{font:inherit;font-size:13.5px;font-weight:600;padding:9px 16px;border-radius:9px;border:1px solid var(--border-strong);background:var(--card);color:var(--text);cursor:pointer;transition:transform .12s var(--ease),box-shadow .12s var(--ease),background .12s var(--ease),border-color .12s var(--ease);display:inline-flex;align-items:center;gap:6px;}
+  .btn:hover{border-color:var(--muted-2);background:var(--card-2);transform:translateY(-1px);box-shadow:var(--shadow-sm);}
+  .btn:active{transform:translateY(0);}
+  .btn:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none;}
+  .btn-primary{background:var(--teal);border-color:var(--teal);color:#fff;}
+  .btn-primary:hover{background:var(--teal-dark);border-color:var(--teal-dark);box-shadow:var(--shadow-sm);}
+  [data-theme="dark"] .btn-primary{color:#0b0b0b;}
+  .btn-ghost{background:transparent;border-color:transparent;color:var(--teal-dark);}
+  [data-theme="dark"] .btn-ghost{color:var(--teal);}
+  .btn-ghost:hover{background:var(--teal-light);box-shadow:none;transform:none;}
+  .btn-sm{padding:5px 10px;font-size:12px;}
+  .btn-danger{color:var(--danger);}
+  .btn-outline-violet{color:var(--m2o);border-color:var(--m2o);background:var(--m2o-bg);}
+
+  table.map-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px;}
+  table.map-table th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);padding:6px 8px;border-bottom:2px solid var(--border);white-space:nowrap;}
+  table.map-table td{padding:8px;border-bottom:1px solid var(--border);vertical-align:middle;}
+  table.map-table select, table.map-table input[type=text]{font:inherit;font-size:12.5px;padding:5px 6px;border:1px solid var(--border);border-radius:6px;width:100%;min-width:120px;background:var(--card);color:var(--text);}
+  th.chk{text-align:center;}
+  td.chk-cell{text-align:center;}
+  .key-badge{background:var(--navy);color:#fff;font-size:10px;font-weight:700;padding:2px 7px;border-radius:5px;letter-spacing:.02em;}
+
+  .config-grid{display:grid;grid-template-columns:2fr 1fr;gap:24px;align-items:start;}
+  .config-grid > div{min-width:0;}
+  @media (max-width:900px){.config-grid{grid-template-columns:1fr;}}
+  .side-panel{background:var(--card-2);border:1px solid var(--border);border-radius:var(--radius);padding:16px;}
+  .side-panel h3{font-size:13px;margin:0 0 10px;}
+  .field-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;}
+  .field-row label{font-size:12.5px;color:var(--muted);}
+  .field-row input[type=number]{width:80px;font:inherit;padding:5px 7px;border:1px solid var(--border);border-radius:6px;background:var(--card);color:var(--text);}
+  .profile-list{display:flex;flex-direction:column;gap:6px;margin-top:8px;}
+  .profile-item{display:flex;justify-content:space-between;align-items:center;background:var(--card);border:1px solid var(--border);border-radius:7px;padding:6px 10px;font-size:12.5px;}
+  .profile-item .pname{font-weight:600;}
+  .profile-item .actions{display:flex;gap:4px;}
+
+  .results-hero{display:grid;grid-template-columns:200px 1fr;gap:22px;margin-bottom:20px;align-items:stretch;}
+  @media (max-width:820px){.results-hero{grid-template-columns:1fr;}}
+  .rate-ring-card{background:var(--card-2);border:1px solid var(--border);border-radius:var(--radius);padding:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;}
+  .rate-ring-card .rate-num{font-size:28px;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;}
+  .rate-ring-card .rate-lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:700;}
+  .bucket-bars{background:var(--card-2);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;display:flex;flex-direction:column;justify-content:center;gap:9px;}
+  .bbar-row{display:grid;grid-template-columns:110px 1fr 42px;gap:10px;align-items:center;font-size:12px;}
+  .bbar-row .bbar-lbl{color:var(--muted);font-weight:600;display:flex;align-items:center;gap:6px;}
+  .bbar-row .bbar-swatch{width:9px;height:9px;border-radius:3px;flex-shrink:0;}
+  .bbar-track{background:var(--border);border-radius:999px;height:8px;overflow:hidden;}
+  .bbar-fill{height:100%;border-radius:999px;transition:width .6s var(--ease);width:0;}
+  .bbar-row .bbar-count{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;}
+
+  .field-break-chart{background:var(--card-2);border:1px solid var(--border);border-radius:var(--radius);padding:16px 18px;margin-bottom:20px;}
+  .field-break-chart h4{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;margin:0 0 12px;}
+  .fbar-row{display:grid;grid-template-columns:150px 1fr 38px;gap:10px;align-items:center;font-size:12.5px;margin-bottom:8px;}
+  .fbar-row:last-child{margin-bottom:0;}
+  .fbar-row .fbar-lbl{color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .fbar-track{background:var(--border);border-radius:999px;height:8px;overflow:hidden;}
+  .fbar-fill{height:100%;border-radius:999px;background:var(--teal);transition:width .6s var(--ease);width:0;}
+  .fbar-row .fbar-count{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;color:var(--muted);}
+
+  .scoreboard{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:20px;}
+  @media (max-width:900px){.scoreboard{grid-template-columns:repeat(2,1fr);}}
+  .score-card.m2o{background:var(--m2o-bg);} .score-card.m2o .num{color:var(--m2o);}
+
+  .adv-section{margin-top:18px;padding-top:16px;border-top:1px dashed var(--border);}
+  .adv-toggle{display:flex;align-items:baseline;gap:8px;cursor:pointer;font-size:13.5px;}
+  .adv-toggle input{margin-top:2px;}
+  .beta-tag{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--teal-dark);background:var(--teal-light);border:1px solid transparent;padding:1px 6px;border-radius:5px;}
+  [data-theme="dark"] .beta-tag{color:var(--teal);}
+  .adv-hint{font-size:12px;color:var(--muted);margin:4px 0 12px 24px;max-width:760px;}
+  #rules-panel, #m2o-panel{margin-left:24px;}
+  table.rules-table{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:10px;}
+  table.rules-table th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);padding:6px 8px;border-bottom:2px solid var(--border);}
+  table.rules-table td{padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top;}
+  table.rules-table input[type=text]{font:inherit;font-size:12.5px;padding:5px 7px;border:1px solid var(--border);border-radius:6px;width:100%;min-width:130px;background:var(--card);color:var(--text);}
+  table.rules-table input[type=number]{font:inherit;font-size:12.5px;padding:5px 6px;border:1px solid var(--border);border-radius:6px;width:70px;background:var(--card);color:var(--text);}
+  .rule-key-chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;margin:2px 6px 2px 0;background:var(--card-2);border:1px solid var(--border);border-radius:5px;padding:2px 6px;}
+  .rule-key-chip input{margin:0;}
+  .rule-badge{display:inline-block;font-size:10px;font-weight:700;background:var(--m2o-bg);color:var(--m2o);border-radius:5px;padding:1px 6px;margin-left:6px;white-space:nowrap;}
+  .m2o-grid{display:grid;grid-template-columns:1fr 1fr auto;gap:14px;align-items:end;max-width:640px;}
+  .m2o-grid select{font:inherit;font-size:12.5px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;width:100%;background:var(--card);color:var(--text);}
+  .m2o-grid .field-row{display:block;margin:0;}
+  .m2o-grid .field-row label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:4px;}
+  .m2o-grid input[type=number]{width:80px;}
+  .member-list{font-size:11.5px;color:var(--muted);}
+  .score-card{border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;text-align:left;transition:transform .15s var(--ease);}
+  .score-card:hover{transform:translateY(-2px);}
+  .score-card .num{font-size:26px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;}
+  .score-card .lbl{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;margin-top:6px;font-weight:700;}
+  .score-card.matched{background:var(--success-bg);} .score-card.matched .num{color:var(--success);}
+  .score-card.breaks{background:var(--danger-bg);} .score-card.breaks .num{color:var(--danger);}
+  .score-card.onlyA,.score-card.onlyB{background:var(--warn-bg);} .score-card.onlyA .num,.score-card.onlyB .num{color:var(--warn);}
+  .score-card.rate{background:var(--info-bg);} .score-card.rate .num{color:var(--info);}
+
+  .warn-banner{background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn);border-radius:9px;padding:12px 14px;font-size:13px;margin-bottom:12px;}
+  .warn-banner b{display:block;margin-bottom:4px;color:var(--text);}
+  .warn-banner .wb-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted);}
+  .warn-banner .wb-row .btn{flex-shrink:0;}
+
+  .diagnosis-panel{margin-bottom:22px;}
+  .diagnosis-panel h3{font-size:14.5px;margin:0 0 10px;display:flex;align-items:center;gap:8px;}
+  .diagnosis-summary{display:flex;align-items:flex-start;gap:9px;background:var(--teal-light);border:1px solid transparent;border-radius:var(--radius);padding:12px 15px;margin-bottom:12px;font-size:13px;color:var(--teal-dark);font-weight:500;line-height:1.5;}
+  [data-theme="dark"] .diagnosis-summary{color:var(--ink);}
+  .diagnosis-summary svg{width:15px;height:15px;flex-shrink:0;margin-top:2px;color:var(--teal-dark);}
+  [data-theme="dark"] .diagnosis-summary svg{color:var(--teal);}
+  .finding{border:1px solid var(--border);border-left:4px solid var(--teal);border-radius:10px;padding:13px 15px;margin-bottom:10px;background:var(--card);display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;transition:border-color .2s var(--ease), box-shadow .2s var(--ease);}
+  .finding:hover{box-shadow:var(--shadow-sm);}
+  .finding.resolved{opacity:0;transform:translateX(6px) scale(.98);pointer-events:none;}
+  .finding.fixable{border-left-color:var(--warn);}
+  .finding.info{border-left-color:var(--info);}
+  .finding.weak{border-left-color:var(--border);border-style:dashed;opacity:.85;}
+  .finding .ftext{font-size:13.5px;flex:1;min-width:220px;}
+  .finding .ftitle{font-weight:700;margin-bottom:2px;display:flex;align-items:center;gap:6px;}
+  .finding .fdetail{color:var(--muted);}
+  .finding .fbtn{flex-shrink:0;}
+  .finding .factions{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;align-items:center;}
+  .weak-findings{margin-top:6px;border:1px dashed var(--border);border-radius:10px;padding:2px 15px;}
+  .weak-findings summary{cursor:pointer;padding:11px 0;font-size:13px;font-weight:600;color:var(--muted);list-style:revert;}
+  .weak-findings[open] summary{color:var(--text);}
+  .weak-findings-body{padding-bottom:8px;}
+  .datafix-box{border-top:1px dashed var(--border);margin-top:10px;padding-top:10px;width:100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  .datafix-box .df-label{font-size:11.5px;color:var(--muted);}
+  .datafix-box .df-btn{padding:5px 11px;font-size:12px;border-radius:7px;border:1px solid var(--teal-dark);background:var(--teal-light);color:var(--teal-dark);cursor:pointer;font-weight:600;transition:transform .12s var(--ease);display:inline-flex;align-items:center;gap:5px;}
+  [data-theme="dark"] .datafix-box .df-btn{color:var(--teal);border-color:var(--teal);}
+  .datafix-box .df-btn:hover{transform:translateY(-1px);}
+  .df-preview{width:100%;margin-top:10px;border-top:1px dashed var(--border);padding-top:10px;animation:stepIn .25s var(--ease);}
+  .df-preview-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;}
+  .df-preview-count{font-size:11.5px;color:var(--muted);font-weight:600;}
+  .empty-good{background:var(--success-bg);border:1px solid var(--success);color:var(--success);border-radius:10px;padding:16px;font-size:13.5px;text-align:center;display:flex;align-items:center;justify-content:center;gap:8px;}
+
+  .corrections-panel{margin-bottom:22px;border:1px solid var(--m2o);background:var(--m2o-bg);border-radius:var(--radius);padding:16px 18px;animation:stepIn .35s var(--ease);}
+  .corrections-panel h3{font-size:14px;margin:0 0 8px;display:flex;align-items:center;gap:7px;color:var(--m2o);}
+  .corrections-panel .cp-desc{font-size:12.5px;color:var(--muted);margin:0 0 12px;max-width:760px;}
+  .corrections-table-scroll{max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:12px;background:var(--card);}
+  table.corrections-table{width:100%;border-collapse:collapse;font-size:12px;}
+  table.corrections-table th{position:sticky;top:0;background:var(--card-2);text-align:left;padding:6px 9px;border-bottom:1px solid var(--border);font-size:10.5px;text-transform:uppercase;color:var(--muted);letter-spacing:.02em;}
+  table.corrections-table td{padding:6px 9px;border-bottom:1px solid var(--border);}
+  .cp-old{color:var(--danger);text-decoration:line-through;opacity:.75;}
+  .cp-new{color:var(--success);font-weight:700;}
+  .cp-downloads{display:flex;gap:8px;flex-wrap:wrap;}
+
+  .tabs{display:flex;gap:4px;border-bottom:2px solid var(--border);margin-bottom:14px;flex-wrap:wrap;}
+  .tab{padding:9px 14px;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;transition:color .15s var(--ease),border-color .15s var(--ease);}
+  .tab:hover{color:var(--text);}
+  .tab.active{color:var(--teal-dark);border-color:var(--teal);}
+  [data-theme="dark"] .tab.active{color:var(--teal);}
+  .tab .count{background:var(--border);color:var(--text);border-radius:999px;padding:1px 7px;font-size:11px;margin-left:5px;}
+  .tab.active .count{background:var(--teal);color:#fff;}
+
+  .result-toolbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;}
+  .result-toolbar .hint{font-size:12px;color:var(--muted);order:2;flex:1;text-align:right;}
+  .table-filter{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:8px;padding:6px 10px;background:var(--card);min-width:200px;order:1;}
+  .table-filter svg{width:14px;height:14px;color:var(--muted-2);flex-shrink:0;}
+  .table-filter input{font:inherit;font-size:12.5px;border:none;outline:none;background:transparent;color:var(--text);width:100%;}
+  .table-filter input::placeholder{color:var(--muted-2);}
+  .result-toolbar #btn-export-current{order:3;}
+  .table-scroll{max-height:480px;overflow:auto;border:1px solid var(--border);border-radius:10px;}
+  table.results-table{width:100%;border-collapse:collapse;font-size:12.5px;}
+  table.results-table th{position:sticky;top:0;background:var(--card-2);text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);font-size:11px;text-transform:uppercase;color:var(--muted);letter-spacing:.02em;white-space:nowrap;}
+  table.results-table td{padding:7px 10px;border-bottom:1px solid var(--border);white-space:nowrap;}
+  table.results-table tr{transition:background .1s;}
+  table.results-table tr:hover td{background:var(--card-2);}
+  .cell-diff{background:var(--danger-bg);color:var(--danger);border-radius:4px;padding:1px 5px;font-weight:600;}
+  .cell-ok{color:var(--muted-2);}
+  .dup-tag{background:var(--warn-fill);color:#1a1305;font-size:10px;font-weight:700;padding:1px 6px;border-radius:5px;margin-left:6px;}
+
+  .footer-note{margin-top:28px;font-size:12px;color:var(--muted);text-align:center;}
+  .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(6px);background:var(--ink);color:var(--page);padding:11px 20px;border-radius:10px;font-size:13px;box-shadow:var(--shadow-lg);z-index:50;opacity:0;pointer-events:none;transition:opacity .25s var(--ease),transform .25s var(--ease);display:flex;align-items:center;gap:8px;}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(-4px);}
+  code{background:var(--card-2);border:1px solid var(--border);padding:1px 5px;border-radius:4px;font-size:12px;}
+  a{color:var(--teal-dark);} [data-theme="dark"] a{color:var(--teal);}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <div class="brand-row">
+      <div class="brand">
+        <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13l5 5L20 6"/></svg></div>
+        <h1>TrueUp</h1>
+      </div>
+      <button class="theme-toggle" id="btn-theme" type="button" aria-label="Toggle dark mode">
+        <svg class="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="ic-moon" viewBox="0 0 24 24" style="display:none"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+        <span id="theme-label">Dark</span>
+      </button>
+    </div>
+    <p class="tagline">Reconciliation that tells you <b>why</b>, not just what.</p>
+    <p class="subline">Every file-comparison tool finds breaks. TrueUp diagnoses the root cause behind them, fixes it in one click, and lets you download the corrected file alongside the untouched original. Runs entirely in your browser — your files never leave this machine.</p>
+    <div class="stepper" id="stepper"></div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- STEP 1: UPLOAD -->
+  <section class="step" id="step-upload">
+    <h2><span class="step-num">1</span>Load your two files</h2>
+    <p class="step-desc">A ledger vs. a bank statement, a vendor feed vs. an internal system — anything with rows to compare. CSV, XLSX, XLS, TSV, TXT.</p>
+    <div class="dropzones">
+      <div class="dropzone" id="dz-a" data-side="A">
+        <div class="dz-label">File A</div>
+        <div class="dz-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></div>
+        <div class="dz-file" id="dz-a-name">Click or drop file here</div>
+        <div class="dz-hint">e.g. your internal ledger</div>
+        <input type="file" id="file-a" accept=".csv,.xlsx,.xls,.tsv,.txt">
+      </div>
+      <div class="dropzone" id="dz-b" data-side="B">
+        <div class="dz-label">File B</div>
+        <div class="dz-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg></div>
+        <div class="dz-file" id="dz-b-name">Click or drop file here</div>
+        <div class="dz-hint">e.g. the bank statement</div>
+        <input type="file" id="file-b" accept=".csv,.xlsx,.xls,.tsv,.txt">
+      </div>
+    </div>
+    <div class="warn-banner" id="xlsx-notice" hidden>
+      <b>XLSX/XLS support isn't available right now</b>
+      <div class="wb-row"><span>It needs one small library loaded from a CDN, and that didn't load this time (no internet, or the CDN is blocked here) — CSV, TSV, and TXT files still work fully offline, no library required. If you only have a spreadsheet file, open it and "Save As" CSV, or reload this page once you have internet access.</span></div>
+    </div>
+    <div class="sample-row">
+      <button class="btn btn-primary" id="btn-sample"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9L12 3z"/></svg> Try it with sample data</button>
+      <span>Loads a planted ledger-vs-bank-statement pair with real-world problems baked in.</span>
+    </div>
+  </section>
+
+  <!-- STEP 2: CONFIGURE -->
+  <section class="step" id="step-configure" hidden>
+    <h2><span class="step-num">2</span>Map fields &amp; set matching rules</h2>
+    <p class="step-desc">Pick which column pairs to compare, mark the ones that form your record key, and choose how forgiving the match should be.</p>
+    <div class="config-grid">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <div style="font-size:12.5px;color:var(--muted);">Columns marked <span class="key-badge">KEY</span> together form the composite key used to pair rows.</div>
+          <button class="btn btn-sm" id="btn-add-row">+ Add field</button>
+        </div>
+        <div style="overflow-x:auto;">
+        <table class="map-table" id="map-table">
+          <thead>
+            <tr>
+              <th>Field</th><th>Column in A</th><th>Column in B</th><th>Key</th>
+              <th class="chk">Trim</th><th class="chk">Ignore case</th><th class="chk">As number</th>
+              <th class="chk">Strip 0s</th><th class="chk">Date</th><th class="chk">Alnum only</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="map-tbody"></tbody>
+        </table>
+        </div>
+      </div>
+      <div class="side-panel">
+        <h3>Matching tolerance</h3>
+        <div class="field-row">
+          <label>Numeric tolerance (±)</label>
+          <input type="number" id="tolerance" value="0" step="0.01" min="0">
+        </div>
+        <p style="font-size:11.5px;color:var(--muted);margin:0 0 16px;">Applied to every field with "As number" checked. A break under this amount won't be flagged.</p>
+
+        <h3>Saved profiles</h3>
+        <div style="display:flex;gap:6px;">
+          <input type="text" id="profile-name" placeholder="Profile name" style="flex:1;font:inherit;font-size:12.5px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;">
+          <button class="btn btn-sm" id="btn-save-profile">Save</button>
+        </div>
+        <div class="profile-list" id="profile-list"></div>
+      </div>
+    </div>
+
+    <div class="adv-section">
+      <label class="adv-toggle">
+        <input type="checkbox" id="toggle-rules">
+        <span><b>Rule-based (waterfall) matching</b> <span class="beta-tag">optional</span></span>
+      </label>
+      <p class="adv-hint">Define a priority-ordered list of match rules — strict first, looser fallbacks after. A record is matched by the first rule that fits it; every match records which rule found it, so the whole run stays auditable.</p>
+      <div id="rules-panel" hidden>
+        <table class="rules-table" id="rules-table">
+          <thead><tr><th>#</th><th>Rule name</th><th>Key fields used</th><th>Tolerance override</th><th>Key transform overrides</th><th></th></tr></thead>
+          <tbody id="rules-tbody"></tbody>
+        </table>
+        <button class="btn btn-sm" id="btn-add-rule">+ Add rule</button>
+      </div>
+    </div>
+
+    <div class="adv-section">
+      <label class="adv-toggle">
+        <input type="checkbox" id="toggle-m2o">
+        <span><b>Many-to-one matching</b> <span class="beta-tag">optional</span></span>
+      </label>
+      <p class="adv-hint">Finds a single record on one side whose amount equals the sum of several records on the other side — one payment against several invoices. Runs after key-based matching, on whatever is left over.</p>
+      <div id="m2o-panel" hidden>
+        <div class="m2o-grid">
+          <div class="field-row"><label>Amount field</label><select id="m2o-amount-field"></select></div>
+          <div class="field-row"><label>Group by (optional)</label><select id="m2o-group-field"></select></div>
+          <div class="field-row"><label>Max group size</label><input type="number" id="m2o-max-size" value="6" min="2" max="12"></div>
+        </div>
+        <p style="font-size:11.5px;color:var(--muted);margin:8px 0 0;">Uses the numeric tolerance set above. Grouping by a shared field (e.g. a customer or vendor column) keeps the search fast and avoids coincidental sums — leave it unset to search the whole leftover pool.</p>
+      </div>
+    </div>
+
+    <div style="margin-top:20px;display:flex;gap:10px;">
+      <button class="btn btn-primary" id="btn-reconcile">Reconcile →</button>
+      <button class="btn btn-ghost" id="btn-back-upload">← back to files</button>
+    </div>
+  </section>
+
+  <!-- STEP 3: RESULTS -->
+  <section class="step" id="step-results" hidden>
+    <h2><span class="step-num">3</span>Results</h2>
+    <p class="step-desc">A wall of breaks, collapsed into plain-English root causes.</p>
+
+    <div class="results-hero" id="results-hero"></div>
+    <div class="scoreboard" id="scoreboard"></div>
+    <div id="field-break-chart"></div>
+    <div id="dup-warning"></div>
+    <div id="date-warning"></div>
+
+    <div id="corrections-panel"></div>
+
+    <div class="diagnosis-panel">
+      <h3><svg class="ic" viewBox="0 0 24 24"><path d="M9 3v4a1 1 0 0 1-1 1H4"/><path d="M4 8v6a6 6 0 0 0 12 0V8"/><circle cx="18" cy="6" r="3"/><path d="M8 8h8"/></svg> Diagnosis</h3>
+      <div id="diagnosis-list"></div>
+    </div>
+
+    <div class="tabs" id="result-tabs"></div>
+    <div class="result-toolbar">
+      <div class="table-filter">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input type="text" id="table-search" placeholder="Filter rows in this tab…" aria-label="Filter rows">
+      </div>
+      <span class="hint" id="table-hint">Showing first 200 rows. Use export for the full set.</span>
+      <button class="btn btn-sm" id="btn-export-current"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3v13M12 16l-4-4M12 16l4-4"/><path d="M5 19h14"/></svg> Export this view (CSV)</button>
+    </div>
+    <div class="table-scroll"><table class="results-table" id="results-table"></table></div>
+
+    <div style="margin-top:20px;display:flex;gap:10px;flex-wrap:wrap;">
+      <button class="btn btn-primary" id="btn-export-all"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3v13M12 16l-4-4M12 16l4-4"/><path d="M5 19h14"/></svg> Export all breaks (CSV)</button>
+      <button class="btn" id="btn-export-certificate"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg> Recon certificate (HTML)</button>
+      <button class="btn btn-ghost" id="btn-back-configure">← adjust mapping</button>
+    </div>
+  </section>
+
+  <p class="footer-note">Prototype — validate against a known-good reconciliation before trusting it on anything that matters. Duplicate keys use first occurrence only. Large files are held in memory. Nothing is uploaded anywhere.</p>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+/* ============================================================
+   TRUEUP — app.js
+   Reconciliation that tells you why, not just what.
+   Single-file vanilla JS app. No backend, no build step.
+   ============================================================ */
+
+(function(){
+"use strict";
+
+/* ---------------------------------------------------------
+   STATE
+--------------------------------------------------------- */
+const state = {
+  fileA: null,   // { name, headers:[...], rows:[{header:val,...}] }
+  fileB: null,
+  mapping: [],   // [{id, field, colA, colB, isKey, cfg:{trim,ignoreCase,numeric,leadingZero,date,alnum}}]
+  tolerance: 0,
+  results: null, // {matched, valueBreaks, onlyA, onlyB, manyToOne, dupA, dupB}
+  diagnoses: { findings: [], weakFindings: [] },
+  currentTab: 'matched',
+  tableSearch: '',
+  rowId: 0,
+  // --- rule-based (waterfall) matching, optional ---
+  rulesEnabled: false,
+  rules: [],     // [{id, name, keyFieldIds:[...], tolerance:number|null, overrides:{trim,ignoreCase,alnum,leadingZero}}]
+  // --- many-to-one matching, optional ---
+  m2o: { enabled:false, amountFieldId:'', groupFieldId:'', maxGroupSize:6 },
+  // --- applied diagnosis corrections (data edits, not config toggles) ---
+  corrections: [] // [{file:'A'|'B', key, field, column, oldValue, newValue, reason}]
+};
+
+const STEPS = ['step-upload','step-configure','step-results'];
+const STEP_LABELS = ['1 · Load files','2 · Configure','3 · Results'];
+let currentStep = 0;
+
+/* ---------------------------------------------------------
+   UTILITIES
+--------------------------------------------------------- */
+function $(sel, root){ return (root||document).querySelector(sel); }
+function $all(sel, root){ return Array.from((root||document).querySelectorAll(sel)); }
+function el(tag, attrs, children){
+  const e = document.createElement(tag);
+  if (attrs) for (const k in attrs){
+    if (k === 'class') e.className = attrs[k];
+    else if (k === 'html') e.innerHTML = attrs[k];
+    else if (k.startsWith('on') && typeof attrs[k] === 'function') e.addEventListener(k.slice(2), attrs[k]);
+    else e.setAttribute(k, attrs[k]);
+  }
+  (children||[]).forEach(c => { if (c!=null) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+  return e;
+}
+// document.createElement('svg') does NOT create a properly-namespaced SVG
+// element (that only happens through the HTML parser's foreign-content
+// handling), so icons are built by parsing a markup string instead.
+function svgIcon(inner, viewBox){
+  const div = document.createElement('div');
+  div.innerHTML = `<svg class="ic" viewBox="${viewBox||'0 0 24 24'}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+  return div.firstChild;
+}
+function toast(msg){
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._h);
+  toast._h = setTimeout(()=>t.classList.remove('show'), 2600);
+}
+function uid(){ return 'f' + (state.rowId++); }
+function round2(n){ return Math.round(n*100)/100; }
+
+/* ---------------------------------------------------------
+   THEME (light/dark)
+--------------------------------------------------------- */
+function currentTheme(){ return document.documentElement.getAttribute('data-theme') || 'light'; }
+function applyTheme(theme){
+  document.documentElement.setAttribute('data-theme', theme);
+  try{ localStorage.setItem('trueup_theme', theme); }catch(e){}
+  const btn = $('#btn-theme');
+  if (btn){
+    btn.querySelector('.ic-sun').style.display = theme === 'dark' ? 'none' : '';
+    btn.querySelector('.ic-moon').style.display = theme === 'dark' ? '' : 'none';
+    $('#theme-label').textContent = theme === 'dark' ? 'Light' : 'Dark';
+  }
+}
+function setupThemeToggle(){
+  applyTheme(currentTheme());
+  $('#btn-theme').addEventListener('click', () => {
+    applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
+  });
+}
+
+/* ---------------------------------------------------------
+   STEP NAVIGATION
+--------------------------------------------------------- */
+function renderStepper(){
+  const s = $('#stepper');
+  s.innerHTML = '';
+  const checkIcon = () => { const t = document.createElementNS('http://www.w3.org/2000/svg','svg'); t.setAttribute('viewBox','0 0 24 24'); t.setAttribute('fill','none'); t.setAttribute('stroke','currentColor'); t.setAttribute('stroke-width','3'); t.setAttribute('stroke-linecap','round'); t.setAttribute('stroke-linejoin','round'); const p = document.createElementNS('http://www.w3.org/2000/svg','path'); p.setAttribute('d','M4 13l5 5L20 6'); t.appendChild(p); return t; };
+  STEP_LABELS.forEach((label,i)=>{
+    const children = [label];
+    if (i < currentStep) children.unshift(checkIcon());
+    const p = el('div', {class:'pill' + (i===currentStep?' active':(i<currentStep?' done':''))}, children);
+    s.appendChild(p);
+  });
+}
+function goToStep(i){
+  currentStep = i;
+  STEPS.forEach((id,idx)=> $('#'+id).hidden = idx !== i);
+  renderStepper();
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+
+/* ---------------------------------------------------------
+   FILE PARSING
+--------------------------------------------------------- */
+function parseDelimitedText(text, delimiter){
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  for (let i=0;i<text.length;i++){
+    const c = text[i];
+    if (inQuotes){
+      if (c === '"'){
+        if (text[i+1] === '"'){ field += '"'; i++; }
+        else inQuotes = false;
+      } else field += c;
+    } else {
+      if (c === '"') inQuotes = true;
+      else if (c === delimiter){ row.push(field); field=''; }
+      else if (c === '\n'){ row.push(field); rows.push(row); row=[]; field=''; }
+      else if (c === '\r'){ /* skip, \n handles line end */ }
+      else field += c;
+    }
+  }
+  if (field.length || row.length){ row.push(field); rows.push(row); }
+  return rows.filter(r => !(r.length===1 && r[0].trim()===''));
+}
+
+function sniffDelimiter(text, filename){
+  if (/\.tsv$/i.test(filename)) return '\t';
+  const firstLine = text.split(/\r?\n/,1)[0] || '';
+  const tabs = (firstLine.match(/\t/g)||[]).length;
+  const commas = (firstLine.match(/,/g)||[]).length;
+  return tabs > commas ? '\t' : ',';
+}
+
+function arraysToRows(arr){
+  const headers = (arr[0]||[]).map(h => String(h==null?'':h).trim());
+  const rows = arr.slice(1)
+    .filter(r => r.some(c => String(c==null?'':c).trim() !== ''))
+    .map(r => {
+      const o = {};
+      headers.forEach((h,i) => { o[h] = r[i]==null ? '' : String(r[i]).trim(); });
+      // Internal-only stable row id, used to track corrections back to their
+      // exact row instance (not enumerable-safe against header collisions,
+      // and never included in any export column list).
+      Object.defineProperty(o, '__rid', { value: uid(), enumerable:false });
+      return o;
+    });
+  return { headers, rows };
+}
+
+// Deep-enough clone of a parsed row set, taken at load time before any
+// correction is ever applied — this is what "download original file" exports,
+// and it's what every correction is diffed against for the changelog.
+function cloneRows(rows){
+  return rows.map(r => {
+    const o = Object.assign({}, r);
+    Object.defineProperty(o, '__rid', { value: r.__rid, enumerable:false });
+    return o;
+  });
+}
+
+function parseFile(file){
+  return new Promise((resolve, reject) => {
+    const isBinary = /\.(xlsx|xls)$/i.test(file.name);
+    if (isBinary && typeof XLSX === 'undefined'){
+      reject(new Error('XLSX support isn\'t available right now (the parsing library didn\'t load — see the notice above). Save this file as CSV and try again, or reload the page with internet access.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => {
+      try {
+        let arr;
+        if (isBinary){
+          const data = new Uint8Array(reader.result);
+          const wb = XLSX.read(data, {type:'array'});
+          const sheet = wb.Sheets[wb.SheetNames[0]];
+          arr = XLSX.utils.sheet_to_json(sheet, {header:1, defval:''});
+        } else {
+          const text = typeof reader.result === 'string' ? reader.result : new TextDecoder('utf-8').decode(reader.result);
+          const delim = sniffDelimiter(text, file.name);
+          arr = parseDelimitedText(text, delim);
+        }
+        const {headers, rows} = arraysToRows(arr);
+        if (!headers.length) return reject(new Error('No columns found'));
+        resolve({ name: file.name, headers, rows });
+      } catch(err){ reject(err); }
+    };
+    if (isBinary) reader.readAsArrayBuffer(file);
+    else reader.readAsText(file);
+  });
+}
+
+/* ---------------------------------------------------------
+   TRANSFORM ENGINE
+--------------------------------------------------------- */
+// `dayFirst` only matters for the genuinely ambiguous case (both parts <=12,
+// e.g. 03/04/2026) — a value like 15/03/2026 is unambiguous regardless of
+// this flag, since 15 can't be a month. Defaults to MM/DD (US-style) when
+// unset, matching the original heuristic; the ambiguous-date warning banner
+// is what lets a user flip a specific field to DD/MM instead of guessing.
+function normalizeDateString(v, dayFirst){
+  if (v == null) return '';
+  const s = String(v).trim();
+  if (!s) return '';
+  // pure short integers are not dates (e.g. account codes) — leave alone
+  if (/^\d{1,5}$/.test(s)) return s;
+  let m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (m){
+    let [, a, b, y] = m;
+    if (y.length === 2) y = (parseInt(y,10) < 50 ? '20' : '19') + y;
+    let mm = a, dd = b;
+    if (parseInt(a,10) > 12) { mm = b; dd = a; } // swap if first part can't be a month
+    else if (dayFirst && parseInt(b,10) <= 12) { mm = b; dd = a; } // explicit DD/MM override
+    return `${y}-${mm.padStart(2,'0')}-${dd.padStart(2,'0')}`;
+  }
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+  const d = new Date(s);
+  if (!isNaN(d.getTime())) return d.toISOString().slice(0,10);
+  return s;
+}
+
+function parseNumeric(v){
+  if (v == null) return NaN;
+  let s = String(v).trim();
+  if (s === '') return NaN;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1,-1); } // accounting negatives (123.45)
+  s = s.replace(/[^0-9.\-]/g, '');
+  // must be a single well-formed signed decimal — rejects things like "2026-01-06"
+  // (dates, refs) that happen to survive character-stripping but aren't real numbers.
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return NaN;
+  let n = parseFloat(s);
+  if (isNaN(n)) return NaN;
+  if (neg) n = -Math.abs(n);
+  return n;
+}
+
+// string-path transform (used for keys and non-numeric compare fields)
+function transformString(raw, cfg){
+  let v = raw == null ? '' : String(raw);
+  if (cfg.trim) v = v.trim();
+  if (cfg.date) v = normalizeDateString(v, cfg.dayFirst);
+  if (cfg.numeric){
+    const n = parseNumeric(v);
+    if (!isNaN(n)) v = String(n);
+  }
+  if (cfg.leadingZero) v = v.replace(/^0+(?=\d)/, '');
+  if (cfg.alnum) v = v.replace(/[^a-zA-Z0-9]/g, '');
+  if (cfg.ignoreCase) v = v.toLowerCase();
+  return v;
+}
+
+function defaultCfg(overrides){
+  return Object.assign({trim:false, ignoreCase:false, numeric:false, leadingZero:false, date:false, alnum:false, dayFirst:false}, overrides||{});
+}
+
+/* ---------------------------------------------------------
+   AUTO-MAPPING GUESS
+--------------------------------------------------------- */
+function normName(h){ return String(h).toLowerCase().replace(/[^a-z0-9]/g,''); }
+
+function guessMapping(headersA, headersB){
+  const usedB = new Set();
+  const rows = [];
+  headersA.forEach(hA => {
+    const nA = normName(hA);
+    let best = null;
+    for (const hB of headersB){
+      if (usedB.has(hB)) continue;
+      const nB = normName(hB);
+      if (nA === nB){ best = hB; break; }
+    }
+    if (!best){
+      for (const hB of headersB){
+        if (usedB.has(hB)) continue;
+        const nB = normName(hB);
+        if (nB && nA && (nA.includes(nB) || nB.includes(nA)) && Math.min(nA.length,nB.length) >= 3){ best = hB; break; }
+      }
+    }
+    if (best) usedB.add(best);
+    const key = /id$|ref|key|number|num$|account|acct/.test(nA);
+    const isDate = /date|dt$/.test(nA);
+    const isAmount = /amount|amt|value|price|balance|total|sum/.test(nA);
+    rows.push({
+      id: uid(),
+      field: hA,
+      colA: hA,
+      colB: best || '',
+      isKey: !!(key && best),
+      cfg: defaultCfg({
+        trim: true,
+        date: isDate,
+        numeric: isAmount
+      })
+    });
+  });
+  return rows;
+}
+
+/* ---------------------------------------------------------
+   RENDER: STEP 1 — UPLOAD
+--------------------------------------------------------- */
+function setupUploadStep(){
+  ['A','B'].forEach(side => {
+    const dz = $('#dz-'+side.toLowerCase());
+    const input = $('#file-'+side.toLowerCase());
+    dz.addEventListener('click', () => input.click());
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault(); dz.classList.remove('drag');
+      if (e.dataTransfer.files[0]) loadFile(side, e.dataTransfer.files[0]);
+    });
+    input.addEventListener('change', () => { if (input.files[0]) loadFile(side, input.files[0]); });
+  });
+  $('#btn-sample').addEventListener('click', loadSampleData);
+}
+
+async function loadFile(side, file){
+  try {
+    const parsed = await parseFile(file);
+    parsed.originalRows = cloneRows(parsed.rows);
+    parsed.sourceFileName = file.name;
+    parsed.sourceFileSize = file.size;
+    // Hashed once at load time, off the critical path — the recon
+    // certificate cites this so an auditor can confirm the exact bytes
+    // that were reconciled, independent of anything TrueUp itself claims.
+    parsed.sha256 = null;
+    hashFile(file).then(hex => { parsed.sha256 = hex; }).catch(() => { parsed.sha256 = null; });
+    if (side === 'A') state.fileA = parsed; else state.fileB = parsed;
+    state.corrections = [];
+    const dz = $('#dz-'+side.toLowerCase());
+    dz.classList.add('loaded');
+    $('#dz-'+side.toLowerCase()+'-name').textContent = `${file.name} — ${parsed.rows.length} rows, ${parsed.headers.length} cols`;
+    toast(`Loaded ${file.name}`);
+    maybeAdvanceToConfigure();
+  } catch(err){
+    toast('Could not parse file: ' + err.message);
+  }
+}
+
+// SHA-256 of the raw uploaded bytes, via the browser's native WebCrypto —
+// no library needed. Returns null (not a thrown error) if crypto.subtle
+// is unavailable, e.g. a non-HTTPS/non-localhost context; the certificate
+// prints "not available in this context" rather than failing to export.
+async function hashFile(file){
+  if (!window.crypto || !window.crypto.subtle) return null;
+  const buf = await file.arrayBuffer();
+  const digest = await window.crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2,'0')).join('');
+}
+
+function maybeAdvanceToConfigure(){
+  if (state.fileA && state.fileB){
+    state.mapping = guessMapping(state.fileA.headers, state.fileB.headers);
+    renderMappingTable();
+    renderProfileList();
+    goToStep(1);
+  }
+}
+
+/* ---------------------------------------------------------
+   RENDER: STEP 2 — CONFIGURE
+--------------------------------------------------------- */
+function renderMappingTable(){
+  const tbody = $('#map-tbody');
+  tbody.innerHTML = '';
+  state.mapping.forEach(row => tbody.appendChild(mappingRowEl(row)));
+  renderRulesPanel();
+  populateM2OSelects();
+}
+
+function colOptions(headers, selected){
+  const frag = document.createDocumentFragment();
+  frag.appendChild(el('option',{value:''},['— none —']));
+  headers.forEach(h => {
+    const o = el('option',{value:h},[h]);
+    if (h === selected) o.selected = true;
+    frag.appendChild(o);
+  });
+  return frag;
+}
+
+function mappingRowEl(row){
+  const tr = el('tr', {'data-id': row.id});
+
+  const fieldInput = el('input', {type:'text', value: row.field, oninput: e => { row.field = e.target.value; }});
+  tr.appendChild(el('td', {}, [fieldInput]));
+
+  const selA = el('select', {onchange: e => { row.colA = e.target.value; }});
+  selA.appendChild(colOptions(state.fileA.headers, row.colA));
+  tr.appendChild(el('td', {}, [selA]));
+
+  const selB = el('select', {onchange: e => { row.colB = e.target.value; }});
+  selB.appendChild(colOptions(state.fileB.headers, row.colB));
+  tr.appendChild(el('td', {}, [selB]));
+
+  const keyChk = el('input', {type:'checkbox', onchange: e => { row.isKey = e.target.checked; renderRulesPanel(); populateM2OSelects(); }});
+  keyChk.checked = row.isKey;
+  tr.appendChild(el('td', {style:'text-align:center'}, [keyChk]));
+
+  ['trim','ignoreCase','numeric','leadingZero','date','alnum'].forEach(k => {
+    const c = el('input', {type:'checkbox', onchange: e => { row.cfg[k] = e.target.checked; }});
+    c.checked = !!row.cfg[k];
+    tr.appendChild(el('td', {style:'text-align:center'}, [c]));
+  });
+
+  const delBtn = el('button', {class:'btn btn-sm btn-danger', onclick: () => {
+    state.mapping = state.mapping.filter(r => r.id !== row.id);
+    renderMappingTable();
+  }}, ['✕']);
+  tr.appendChild(el('td', {}, [delBtn]));
+
+  return tr;
+}
+
+/* ---------------------------------------------------------
+   RULE-BASED (WATERFALL) MATCHING — UI
+   Optional. A priority-ordered list of rules; each rule picks a
+   subset of the key-marked fields to match on, plus its own
+   tolerance and an optional "loose" mode (ignore case/punctuation
+   for that pass only, without touching the main field config).
+   A record falls through to the next rule only if the current
+   one didn't find it a partner.
+--------------------------------------------------------- */
+function keyEligibleFields(){
+  return state.mapping.filter(r => r.isKey && r.colA && r.colB);
+}
+
+// Per-rule key-matching overrides. Each flag, when true, is force-applied on
+// top of a key field's own transform config for THIS rule's key-building
+// pass only (never mutates the field's base cfg). false/absent means "use
+// whatever that field is already configured with" — so a rule can, say,
+// force ignoreCase without also forcing alnum, or apply leadingZero-strip
+// to a rule that otherwise stays exact. This replaces the old single
+// "Loose" boolean, which forced trim+ignoreCase+alnum together as a package
+// and offered no way to pick just one.
+function defaultRuleOverrides(o){
+  return Object.assign({trim:false, ignoreCase:false, alnum:false, leadingZero:false}, o||{});
+}
+
+function defaultRules(){
+  const keyIds = keyEligibleFields().map(r => r.id);
+  return [
+    { id: uid(), name: 'Exact key match', keyFieldIds: keyIds.slice(), tolerance: null, overrides: defaultRuleOverrides() },
+    { id: uid(), name: 'Loose key match (ignore case & punctuation)', keyFieldIds: keyIds.slice(), tolerance: null, overrides: defaultRuleOverrides({trim:true, ignoreCase:true, alnum:true}) }
+  ];
+}
+
+function renderRulesPanel(){
+  const tbody = $('#rules-tbody');
+  if (!tbody) return;
+  if (state.rulesEnabled && !state.rules.length) state.rules = defaultRules();
+  tbody.innerHTML = '';
+  const eligible = keyEligibleFields();
+  state.rules.forEach((rule, idx) => tbody.appendChild(ruleRowEl(rule, idx, eligible)));
+}
+
+function ruleRowEl(rule, idx, eligibleFields){
+  const tr = el('tr', {'data-id': rule.id});
+  tr.appendChild(el('td', {}, [String(idx+1)]));
+
+  const nameInput = el('input', {type:'text', value: rule.name, oninput: e => { rule.name = e.target.value; }});
+  tr.appendChild(el('td', {}, [nameInput]));
+
+  const keyCell = el('td', {});
+  if (!eligibleFields.length){
+    keyCell.appendChild(el('span', {style:'color:var(--muted);font-size:11.5px;'}, ['Mark fields as Key above first.']));
+  }
+  eligibleFields.forEach(f => {
+    const chk = el('input', {type:'checkbox', onchange: e => {
+      if (e.target.checked){ if (!rule.keyFieldIds.includes(f.id)) rule.keyFieldIds.push(f.id); }
+      else { rule.keyFieldIds = rule.keyFieldIds.filter(id => id !== f.id); }
+    }});
+    chk.checked = rule.keyFieldIds.includes(f.id);
+    const chip = el('label', {class:'rule-key-chip'}, [chk, ' ' + (f.field || f.colA)]);
+    keyCell.appendChild(chip);
+  });
+  tr.appendChild(keyCell);
+
+  const tolInput = el('input', {type:'number', step:'0.01', min:'0', placeholder:'global', onchange: e => {
+    rule.tolerance = e.target.value === '' ? null : (parseFloat(e.target.value) || 0);
+  }});
+  if (rule.tolerance != null) tolInput.value = rule.tolerance;
+  tr.appendChild(el('td', {}, [tolInput]));
+
+  // Backward compat: rules loaded from an older shape only had `loose:boolean`.
+  if (!rule.overrides){
+    rule.overrides = defaultRuleOverrides(rule.loose ? {trim:true, ignoreCase:true, alnum:true} : {});
+    delete rule.loose;
+  }
+  const overrideCell = el('td', {});
+  const OVERRIDE_LABELS = [
+    ['trim', 'Trim'],
+    ['ignoreCase', 'Ignore case'],
+    ['alnum', 'Letters/digits only'],
+    ['leadingZero', 'Strip leading zeros']
+  ];
+  OVERRIDE_LABELS.forEach(([key, label]) => {
+    const chk = el('input', {type:'checkbox', onchange: e => { rule.overrides[key] = e.target.checked; }});
+    chk.checked = !!rule.overrides[key];
+    overrideCell.appendChild(el('label', {class:'rule-key-chip'}, [chk, ' ' + label]));
+  });
+  tr.appendChild(overrideCell);
+
+  const delBtn = el('button', {class:'btn btn-sm btn-danger', onclick: () => {
+    state.rules = state.rules.filter(r => r.id !== rule.id);
+    renderRulesPanel();
+  }}, ['✕']);
+  tr.appendChild(el('td', {}, [delBtn]));
+
+  return tr;
+}
+
+/* ---------------------------------------------------------
+   MANY-TO-ONE MATCHING — UI
+--------------------------------------------------------- */
+function numericCompareFields(){
+  return state.mapping.filter(r => !r.isKey && r.colA && r.colB && r.cfg.numeric);
+}
+function nonAmountFields(excludeId){
+  return state.mapping.filter(r => r.colA && r.colB && r.id !== excludeId);
+}
+
+function populateM2OSelects(){
+  const amtSel = $('#m2o-amount-field');
+  const grpSel = $('#m2o-group-field');
+  if (!amtSel || !grpSel) return;
+  const numFields = numericCompareFields();
+  amtSel.innerHTML = '';
+  if (!numFields.length){
+    amtSel.appendChild(el('option', {value:''}, ['— mark a field "As number" first —']));
+  } else {
+    numFields.forEach(f => {
+      const o = el('option', {value:f.id}, [f.field || f.colA]);
+      if (f.id === state.m2o.amountFieldId) o.selected = true;
+      amtSel.appendChild(o);
+    });
+    if (!state.m2o.amountFieldId || !numFields.find(f=>f.id===state.m2o.amountFieldId)){
+      state.m2o.amountFieldId = numFields[0].id;
+      amtSel.value = numFields[0].id;
+    }
+  }
+  grpSel.innerHTML = '';
+  grpSel.appendChild(el('option', {value:''}, ['— none, search entire leftover pool —']));
+  nonAmountFields(state.m2o.amountFieldId).forEach(f => {
+    const o = el('option', {value:f.id}, [f.field || f.colA]);
+    if (f.id === state.m2o.groupFieldId) o.selected = true;
+    grpSel.appendChild(o);
+  });
+}
+
+function setupConfigureStep(){
+  $('#btn-add-row').addEventListener('click', () => {
+    state.mapping.push({ id: uid(), field: '', colA:'', colB:'', isKey:false, cfg: defaultCfg({trim:true}) });
+    renderMappingTable();
+  });
+  $('#btn-back-upload').addEventListener('click', () => goToStep(0));
+  $('#btn-reconcile').addEventListener('click', () => {
+    state.tolerance = parseFloat($('#tolerance').value) || 0;
+    if (!validateMapping()) return;
+    runReconciliation();
+    goToStep(2);
+  });
+  $('#tolerance').addEventListener('input', e => { state.tolerance = parseFloat(e.target.value) || 0; });
+  $('#btn-save-profile').addEventListener('click', saveProfile);
+
+  $('#toggle-rules').addEventListener('change', e => {
+    state.rulesEnabled = e.target.checked;
+    $('#rules-panel').hidden = !state.rulesEnabled;
+    if (state.rulesEnabled) renderRulesPanel();
+  });
+  $('#btn-add-rule').addEventListener('click', () => {
+    state.rules.push({ id: uid(), name: `Rule ${state.rules.length+1}`, keyFieldIds: [], tolerance: null, overrides: defaultRuleOverrides() });
+    renderRulesPanel();
+  });
+
+  $('#toggle-m2o').addEventListener('change', e => {
+    state.m2o.enabled = e.target.checked;
+    $('#m2o-panel').hidden = !state.m2o.enabled;
+    if (state.m2o.enabled) populateM2OSelects();
+  });
+  $('#m2o-amount-field').addEventListener('change', e => { state.m2o.amountFieldId = e.target.value; populateM2OSelects(); });
+  $('#m2o-group-field').addEventListener('change', e => { state.m2o.groupFieldId = e.target.value; });
+  $('#m2o-max-size').addEventListener('input', e => { state.m2o.maxGroupSize = Math.max(2, Math.min(12, parseInt(e.target.value,10) || 6)); });
+}
+
+function validateMapping(){
+  const keys = state.mapping.filter(r => r.isKey);
+  if (!keys.length){ toast('Mark at least one field as the key.'); return false; }
+  for (const r of keys){
+    if (!r.colA || !r.colB){ toast(`Key field "${r.field||'(unnamed)'}" needs a column in both files.`); return false; }
+  }
+  if (state.rulesEnabled){
+    if (!state.rules.length){ toast('Rule-based matching is on but no rules are defined.'); return false; }
+    for (const r of state.rules){
+      if (!r.keyFieldIds.length){ toast(`Rule "${r.name || '(unnamed)'}" needs at least one key field checked.`); return false; }
+    }
+  }
+  if (state.m2o.enabled && !state.m2o.amountFieldId){
+    toast('Many-to-one matching is on but no numeric amount field is available — mark a field "As number".');
+    return false;
+  }
+  return true;
+}
+
+/* ---------------------------------------------------------
+   PROFILES (localStorage)
+--------------------------------------------------------- */
+const PROFILE_KEY = 'trueup_profiles_v1';
+function getProfiles(){
+  try { return JSON.parse(localStorage.getItem(PROFILE_KEY) || '{}'); } catch(e){ return {}; }
+}
+function saveProfile(){
+  const name = $('#profile-name').value.trim();
+  if (!name){ toast('Give the profile a name first.'); return; }
+  const profiles = getProfiles();
+  profiles[name] = {
+    mapping: state.mapping.map(r => ({field:r.field, colA:r.colA, colB:r.colB, isKey:r.isKey, cfg:r.cfg})),
+    tolerance: state.tolerance,
+    savedAt: new Date().toISOString()
+  };
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles));
+  $('#profile-name').value = '';
+  renderProfileList();
+  toast(`Saved profile "${name}"`);
+}
+function renderProfileList(){
+  const list = $('#profile-list');
+  list.innerHTML = '';
+  const profiles = getProfiles();
+  const names = Object.keys(profiles);
+  if (!names.length){
+    list.appendChild(el('div',{style:'font-size:11.5px;color:var(--muted);'},['No saved profiles yet.']));
+    return;
+  }
+  names.forEach(name => {
+    const item = el('div',{class:'profile-item'},[
+      el('span',{class:'pname'},[name]),
+      el('div',{class:'actions'},[
+        el('button',{class:'btn btn-sm', onclick:()=>loadProfile(name)},['Load']),
+        el('button',{class:'btn btn-sm btn-danger', onclick:()=>deleteProfile(name)},['✕'])
+      ])
+    ]);
+    list.appendChild(item);
+  });
+}
+function loadProfile(name){
+  const profiles = getProfiles();
+  const p = profiles[name];
+  if (!p) return;
+  state.mapping = p.mapping.map(r => ({ id: uid(), field:r.field, colA:r.colA, colB:r.colB, isKey:r.isKey, cfg:Object.assign(defaultCfg(),r.cfg) }));
+  state.tolerance = p.tolerance || 0;
+  $('#tolerance').value = state.tolerance;
+  renderMappingTable();
+  toast(`Loaded profile "${name}"`);
+}
+function deleteProfile(name){
+  const profiles = getProfiles();
+  delete profiles[name];
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(profiles));
+  renderProfileList();
+}
+
+/* ---------------------------------------------------------
+   MATCHING ENGINE
+   Two optional modes layer on top of the base composite-key match:
+
+   - Rule-based (waterfall): instead of one key definition, run an
+     ordered list of rules, each with its own key-field subset,
+     tolerance, and "loose" (punctuation/case-insensitive) mode.
+     Whatever a rule doesn't resolve falls through to the next one.
+   - Many-to-one: after all key-based matching, search whatever is
+     left in "only in A" / "only in B" for a single record on one
+     side whose amount equals the sum of several records on the
+     other side (bounded subset-sum, optionally scoped to a shared
+     grouping field so the search stays fast and non-coincidental).
+--------------------------------------------------------- */
+// `overrides` is either falsy (use each field's own transform config as-is)
+// or a {trim,ignoreCase,alnum,leadingZero} object where any true flag is
+// force-applied on top of the field's own cfg for this key build only.
+function mergeKeyCfg(baseCfg, overrides){
+  if (!overrides) return baseCfg;
+  const merged = Object.assign({}, baseCfg);
+  ['trim','ignoreCase','alnum','leadingZero'].forEach(k => { if (overrides[k]) merged[k] = true; });
+  return merged;
+}
+
+function buildKeyForFields(row, fields, side, overrides){
+  return fields.map(f => {
+    const col = side === 'A' ? f.colA : f.colB;
+    const cfg = mergeKeyCfg(f.cfg, overrides);
+    return transformString(row[col], cfg);
+  }).join('␟'); // unlikely separator
+}
+
+function fieldsById(ids){
+  return ids.map(id => state.mapping.find(f => f.id === id)).filter(Boolean);
+}
+
+function compareField(rawA, rawB, cfg, tolerance){
+  if (cfg.numeric){
+    const a = parseNumeric(rawA), b = parseNumeric(rawB);
+    if (isNaN(a) || isNaN(b)){
+      const sa = transformString(rawA, cfg), sb = transformString(rawB, cfg);
+      return { equal: sa === sb, numeric:false };
+    }
+    const diff = round2(b - a);
+    return { equal: Math.abs(diff) <= (tolerance||0) + 1e-9, numeric:true, a, b, diff, ratio: a !== 0 ? b/a : null };
+  }
+  const sa = transformString(rawA, cfg), sb = transformString(rawB, cfg);
+  return { equal: sa === sb, numeric:false, sa, sb };
+}
+
+function computeDuplicateStats(keyFields, overrides){
+  const dupA = new Map(), seenA = new Set();
+  state.fileA.rows.forEach(row => {
+    const k = buildKeyForFields(row, keyFields, 'A', overrides);
+    if (seenA.has(k)) dupA.set(k, (dupA.get(k)||1) + 1);
+    else seenA.add(k);
+  });
+  const dupB = new Map(), seenB = new Set();
+  state.fileB.rows.forEach(row => {
+    const k = buildKeyForFields(row, keyFields, 'B', overrides);
+    if (seenB.has(k)) dupB.set(k, (dupB.get(k)||1) + 1);
+    else seenB.add(k);
+  });
+  return { dupA, dupB };
+}
+
+// One matching pass over two row pools using a specific key-field set.
+// Only the first occurrence of a key on each side is used; every other
+// row (duplicates, and rows with no partner) comes back as leftover for
+// the next pass.
+function matchPass(poolA, poolB, keyFields, compareFields, tolerance, overrides, ruleName){
+  const mapA = new Map();
+  poolA.forEach(row => { const k = buildKeyForFields(row, keyFields, 'A', overrides); if (!mapA.has(k)) mapA.set(k, row); });
+  const mapB = new Map();
+  poolB.forEach(row => { const k = buildKeyForFields(row, keyFields, 'B', overrides); if (!mapB.has(k)) mapB.set(k, row); });
+
+  const matched = [], valueBreaks = [];
+  const usedA = new Set(), usedB = new Set();
+
+  mapA.forEach((rowA, k) => {
+    if (!mapB.has(k)) return;
+    const rowB = mapB.get(k);
+    usedA.add(rowA); usedB.add(rowB);
+    const fieldBreaks = [];
+    compareFields.forEach(f => {
+      const rawA = rowA[f.colA], rawB = rowB[f.colB];
+      const cmp = compareField(rawA, rawB, f.cfg, tolerance);
+      if (!cmp.equal) fieldBreaks.push({ field: f.field || f.colA, fieldId:f.id, rawA, rawB, cfg:f.cfg, cmp });
+    });
+    const entry = { key:k, rowA, rowB, ruleName: ruleName || null };
+    if (fieldBreaks.length){ entry.fieldBreaks = fieldBreaks; valueBreaks.push(entry); }
+    else matched.push(entry);
+  });
+
+  return {
+    matched, valueBreaks,
+    leftoverA: poolA.filter(row => !usedA.has(row)),
+    leftoverB: poolB.filter(row => !usedB.has(row))
+  };
+}
+
+/* --- many-to-one: bounded subset-sum search --- */
+function findSubsetSum(candidates, targetCents, maxSize, tolCents){
+  const sorted = candidates.slice().sort((a,b) => b.cents - a.cents);
+  const n = sorted.length;
+  let found = null;
+  let budget = 150000; // hard cap on search steps so a pathological input can't hang the tab
+  (function dfs(start, remaining, chosen){
+    if (found || budget <= 0) return;
+    budget--;
+    if (chosen.length >= 2 && Math.abs(remaining) <= tolCents){ found = chosen.slice(); return; }
+    if (chosen.length >= maxSize) return;
+    for (let i = start; i < n; i++){
+      if (found || budget <= 0) return;
+      chosen.push(sorted[i]);
+      dfs(i+1, remaining - sorted[i].cents, chosen);
+      chosen.pop();
+    }
+  })(0, targetCents, []);
+  return found;
+}
+
+function runManyToOne(onlyA, onlyB, amountField, groupField, maxGroupSize, tolerance){
+  const tolCents = Math.round((tolerance||0) * 100);
+  const CANDIDATE_CAP = 25; // skip the search rather than risk a slow/huge combinatorial blow-up
+  const groups = [];
+
+  function amt(entry, side){
+    const col = side === 'A' ? amountField.colA : amountField.colB;
+    return parseNumeric(entry.row[col]);
+  }
+  function grp(entry, side){
+    if (!groupField) return '__all__';
+    const col = side === 'A' ? groupField.colA : groupField.colB;
+    return transformString(entry.row[col], groupField.cfg);
+  }
+
+  let poolA = onlyA.slice(), poolB = onlyB.slice();
+
+  // Phase 1: one A record == sum of several B records
+  let remainingA = [];
+  poolA.forEach(entryA => {
+    const targetCents = Math.round(amt(entryA,'A') * 100);
+    if (isNaN(targetCents)){ remainingA.push(entryA); return; }
+    const gk = grp(entryA, 'A');
+    const candidates = poolB
+      .filter(eb => !groupField || grp(eb,'B') === gk)
+      .map(eb => ({ entry: eb, cents: Math.round(amt(eb,'B') * 100) }))
+      .filter(c => !isNaN(c.cents));
+    if (!candidates.length || candidates.length > CANDIDATE_CAP){ remainingA.push(entryA); return; }
+    const subset = findSubsetSum(candidates, targetCents, maxGroupSize, tolCents);
+    if (!subset){ remainingA.push(entryA); return; }
+    const members = subset.map(c => c.entry);
+    poolB = poolB.filter(eb => !members.includes(eb));
+    const sumActual = subset.reduce((s,c) => s + c.cents, 0) / 100;
+    groups.push({ side:'A', primary: entryA, members, target: targetCents/100, sum: sumActual, diff: round2(sumActual - targetCents/100) });
+  });
+  poolA = remainingA;
+
+  // Phase 2: one B record == sum of several remaining A records
+  let remainingB = [];
+  poolB.forEach(entryB => {
+    const targetCents = Math.round(amt(entryB,'B') * 100);
+    if (isNaN(targetCents)){ remainingB.push(entryB); return; }
+    const gk = grp(entryB, 'B');
+    const candidates = poolA
+      .filter(ea => !groupField || grp(ea,'A') === gk)
+      .map(ea => ({ entry: ea, cents: Math.round(amt(ea,'A') * 100) }))
+      .filter(c => !isNaN(c.cents));
+    if (!candidates.length || candidates.length > CANDIDATE_CAP){ remainingB.push(entryB); return; }
+    const subset = findSubsetSum(candidates, targetCents, maxGroupSize, tolCents);
+    if (!subset){ remainingB.push(entryB); return; }
+    const members = subset.map(c => c.entry);
+    poolA = poolA.filter(ea => !members.includes(ea));
+    const sumActual = subset.reduce((s,c) => s + c.cents, 0) / 100;
+    groups.push({ side:'B', primary: entryB, members, target: targetCents/100, sum: sumActual, diff: round2(sumActual - targetCents/100) });
+  });
+  poolB = remainingB;
+
+  return { groups, leftoverA: poolA, leftoverB: poolB };
+}
+
+function runReconciliation(){
+  const mainKeyFields = state.mapping.filter(r => r.isKey && r.colA && r.colB);
+  const compareFields = state.mapping.filter(r => !r.isKey && r.colA && r.colB);
+
+  let matched = [], valueBreaks = [];
+  let leftoverA = state.fileA.rows.slice();
+  let leftoverB = state.fileB.rows.slice();
+  let dupStats;
+
+  const usableRules = state.rulesEnabled ? state.rules.filter(r => r.keyFieldIds && r.keyFieldIds.length) : [];
+
+  if (usableRules.length){
+    const firstKeyFields = fieldsById(usableRules[0].keyFieldIds);
+    dupStats = computeDuplicateStats(firstKeyFields, usableRules[0].overrides);
+    usableRules.forEach(rule => {
+      const keyFields = fieldsById(rule.keyFieldIds);
+      const tol = rule.tolerance != null ? rule.tolerance : state.tolerance;
+      const pass = matchPass(leftoverA, leftoverB, keyFields, compareFields, tol, rule.overrides, rule.name);
+      matched = matched.concat(pass.matched);
+      valueBreaks = valueBreaks.concat(pass.valueBreaks);
+      leftoverA = pass.leftoverA;
+      leftoverB = pass.leftoverB;
+    });
+  } else {
+    dupStats = computeDuplicateStats(mainKeyFields, false);
+    const pass = matchPass(leftoverA, leftoverB, mainKeyFields, compareFields, state.tolerance, false, null);
+    matched = pass.matched;
+    valueBreaks = pass.valueBreaks;
+    leftoverA = pass.leftoverA;
+    leftoverB = pass.leftoverB;
+  }
+
+  let onlyA = leftoverA.map(row => ({ row, key: buildKeyForFields(row, mainKeyFields, 'A', false) }));
+  let onlyB = leftoverB.map(row => ({ row, key: buildKeyForFields(row, mainKeyFields, 'B', false) }));
+
+  // Duplicate-key lookup used only for tagging rows in the Only-in-A/B tables —
+  // deliberately independent of dupStats above (which reflects whatever the
+  // *first matching pass* used, rule-based loose mode included). onlyA/onlyB
+  // keys are always built with mainKeyFields, non-loose, so the tagging set
+  // has to match that exact scheme or a row could be mislabeled.
+  const dupKeysA = keySetWithDuplicates(state.fileA.rows, mainKeyFields, 'A');
+  const dupKeysB = keySetWithDuplicates(state.fileB.rows, mainKeyFields, 'B');
+
+  let manyToOne = [];
+  const m2oActive = state.m2o.enabled && !!state.m2o.amountFieldId;
+  if (m2oActive){
+    const amountField = state.mapping.find(f => f.id === state.m2o.amountFieldId);
+    const groupField = state.m2o.groupFieldId ? state.mapping.find(f => f.id === state.m2o.groupFieldId) : null;
+    if (amountField){
+      const m2oResult = runManyToOne(onlyA, onlyB, amountField, groupField, state.m2o.maxGroupSize, state.tolerance);
+      manyToOne = m2oResult.groups;
+      onlyA = m2oResult.leftoverA;
+      onlyB = m2oResult.leftoverB;
+    }
+  }
+
+  state.results = {
+    matched, valueBreaks, onlyA, onlyB, manyToOne,
+    dupA: dupStats.dupA, dupB: dupStats.dupB,
+    dupKeysA, dupKeysB,
+    dateWarnings: detectAmbiguousDates(mainKeyFields.concat(compareFields)),
+    keyFields: mainKeyFields, compareFields,
+    rulesUsed: usableRules.length > 0,
+    m2oUsed: m2oActive
+  };
+  state.diagnoses = runDiagnosis(state.results); // { findings, weakFindings }
+  renderResults();
+}
+
+// A key string is flagged duplicate if it occurs more than once among ALL of
+// a file's rows (not just leftovers) — matches what the diagnosis panel's
+// "duplicate keys detected" finding already counts, just exposed per-row.
+function keySetWithDuplicates(rows, keyFields, side){
+  const seen = new Map();
+  rows.forEach(row => {
+    const k = buildKeyForFields(row, keyFields, side, false);
+    seen.set(k, (seen.get(k)||0) + 1);
+  });
+  const dupSet = new Set();
+  seen.forEach((count, k) => { if (count > 1) dupSet.add(k); });
+  return dupSet;
+}
+
+// Flags a date field value as genuinely ambiguous only when BOTH components
+// could plausibly be the month (<=12) AND they differ — e.g. 03/04/2026. A
+// value like 15/03/2026 is unambiguous regardless of locale (15 can't be a
+// month), so it's deliberately excluded from this check. Runs over key
+// fields as well as compare fields — a mis-parsed date in a KEY field is
+// worse than one in a compare field, since it silently produces wrong
+// matches/breaks instead of a flagged difference, so this can't be skipped
+// just because a field happens to be part of the composite key.
+function detectAmbiguousDates(dateCheckFields){
+  const warnings = [];
+  dateCheckFields.filter(f => f.cfg.date).forEach(f => {
+    let count = 0;
+    const sample = [];
+    [[state.fileA, f.colA], [state.fileB, f.colB]].forEach(([file, col]) => {
+      if (!file || !col) return;
+      file.rows.forEach(row => {
+        const s = String(row[col] ?? '').trim();
+        const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-]\d{2,4}$/);
+        if (m){
+          const a = parseInt(m[1],10), b = parseInt(m[2],10);
+          if (a <= 12 && b <= 12 && a !== b){
+            count++;
+            if (sample.length < 3 && !sample.includes(s)) sample.push(s);
+          }
+        }
+      });
+    });
+    if (count > 0) warnings.push({ field: f, count, sample });
+  });
+  return warnings;
+}
+
+/* ---------------------------------------------------------
+   APPLY DIAGNOSIS AS A DATA CORRECTION
+   Distinct from the config-based "fix" above (which flips a
+   transform flag or a tolerance and never touches a cell). This
+   actually rewrites the target file's row values in memory — the
+   value the diagnosis engine already knows is correct, because
+   it's simply the counterpart file's own recorded value for that
+   row — logs every change to state.corrections, and re-runs the
+   full pipeline so the results reflect it immediately. The
+   original files, loaded at parse time into originalRows, are
+   never touched, so both "corrected" and "original" stay
+   independently exportable at any point.
+--------------------------------------------------------- */
+function applyDataCorrection(items, fieldDef, target, reasonLabel){
+  let count = 0;
+  items.forEach(({vb, fb}) => {
+    const targetRow = target === 'A' ? vb.rowA : vb.rowB;
+    const targetCol = target === 'A' ? fieldDef.colA : fieldDef.colB;
+    const sourceRaw = target === 'A' ? fb.rawB : fb.rawA;
+    const oldVal = targetRow[targetCol];
+    if (String(oldVal ?? '') === String(sourceRaw ?? '')) return;
+    state.corrections.push({
+      file: target, rid: targetRow.__rid, key: vb.key.replace(/␟/g,' | '),
+      field: fieldDef.field || targetCol, column: targetCol,
+      oldValue: oldVal, newValue: sourceRaw, reason: reasonLabel
+    });
+    targetRow[targetCol] = sourceRaw;
+    count++;
+  });
+  if (count) toast(`Corrected ${count} row${count===1?'':'s'} in File ${target} — re-ran reconciliation.`);
+  else toast('Already matched — nothing to correct.');
+  runReconciliation();
+}
+
+/* ---------------------------------------------------------
+   DIAGNOSIS ENGINE
+--------------------------------------------------------- */
+function digitMultiset(n){
+  const s = Math.abs(n).toFixed(2).replace('.','');
+  return s.split('').sort().join('');
+}
+
+function runDiagnosis(results){
+  const findings = [];
+  // Signals that were detected but didn't clear the confidence bar the main
+  // list uses (too few corroborating rows, or too small a share of a
+  // field's breaks explained). Real, just not confident enough to lead
+  // with — surfaced separately, opt-in, rather than either hidden entirely
+  // or mixed in with findings a user would reasonably trust by default.
+  const weakFindings = [];
+  const { valueBreaks, onlyA, onlyB, dupA, dupB, compareFields, manyToOne } = results;
+
+  // --- many-to-one summary (informational — already resolved, not a suggested fix) ---
+  if (manyToOne && manyToOne.length){
+    const rowsResolved = manyToOne.reduce((s,g) => s + 1 + g.members.length, 0);
+    findings.push({
+      type:'many-to-one', severity:'info',
+      title: `${manyToOne.length} many-to-one group${manyToOne.length===1?'':'s'} resolved`,
+      detail: `${rowsResolved} records that would otherwise show up as unmatched are actually ${manyToOne.length===1?'one group':`${manyToOne.length} groups`} — a single record on one side whose amount equals the sum of several records on the other. See the "Many-to-one" tab for the breakdown.`,
+      fix: null
+    });
+  }
+
+  // --- per-field diagnosis ---
+  compareFields.forEach(f => {
+    const breaksForField = valueBreaks
+      .map(vb => ({ vb, fb: vb.fieldBreaks.find(x => x.fieldId === f.id) }))
+      .filter(x => x.fb);
+    if (!breaksForField.length) return;
+    const total = breaksForField.length;
+
+    if (f.cfg.numeric){
+      diagnoseNumericField(f, breaksForField, total, findings, weakFindings);
+    } else {
+      diagnoseStringField(f, breaksForField, total, findings, weakFindings);
+    }
+  });
+
+  // --- date settlement-lag check (only for date-normalized non-key fields) ---
+  compareFields.filter(f => f.cfg.date).forEach(f => {
+    const breaksForField = valueBreaks
+      .map(vb => ({ vb, fb: vb.fieldBreaks.find(x => x.fieldId === f.id) }))
+      .filter(x => x.fb);
+    if (!breaksForField.length) return;
+    const offsetGroups = {};
+    breaksForField.forEach(item => {
+      const da = normalizeDateString(item.fb.rawA, f.cfg.dayFirst), db = normalizeDateString(item.fb.rawB, f.cfg.dayFirst);
+      const d1 = new Date(da), d2 = new Date(db);
+      if (isNaN(d1) || isNaN(d2)) return;
+      const days = Math.round((d2-d1)/86400000);
+      offsetGroups[days] = offsetGroups[days] || [];
+      offsetGroups[days].push(item);
+    });
+    Object.entries(offsetGroups).forEach(([days,items]) => {
+      days = parseInt(days,10);
+      const count = items.length;
+      if (days === 0 || count < 2) return;
+      const pct = count / breaksForField.length;
+      if (pct >= 0.4){
+        findings.push({
+          type:'settlement-lag', severity:'info',
+          title: `Settlement lag on "${f.field}"`,
+          detail: `${count} of ${breaksForField.length} breaks in this field are exactly ${Math.abs(days)} day${Math.abs(days)===1?'':'s'} ${days>0?'later':'earlier'} in File B. Looks like a T+${Math.abs(days)} settlement convention, not a data error.`,
+          fix: null,
+          dataFix: { items, field: f, count, reason: `Settlement-lag date correction on "${f.field}" (T+${Math.abs(days)})` }
+        });
+      }
+    });
+  });
+
+  // --- orphan pairing across onlyA / onlyB using loose (alnum+lowercase) key ---
+  if (onlyA.length && onlyB.length){
+    const loose = r => Object.keys(r).length ? undefined : undefined; // placeholder unused
+    const looseKeyOf = (row, fields, side) => fields.map(f => {
+      const col = side==='A' ? f.colA : f.colB;
+      return String(row[col]==null?'':row[col]).toLowerCase().replace(/[^a-z0-9]/g,'');
+    }).join('|');
+    const keyFields = results.keyFields;
+    const looseA = new Map(onlyA.map(o => [looseKeyOf(o.row, keyFields, 'A'), o]));
+    let pairCount = 0;
+    onlyB.forEach(o => {
+      const lk = looseKeyOf(o.row, keyFields, 'B');
+      if (looseA.has(lk)) pairCount++;
+    });
+    if (pairCount > 0){
+      findings.push({
+        type:'orphan-pair', severity:'fixable',
+        title: `${pairCount*2} "missing" record${pairCount*2===1?'':'s'} are actually the same key, wearing different punctuation`,
+        detail: `${pairCount} record${pairCount===1?'':'s'} in "only in A" and "only in B" share an identical key once punctuation and case are stripped. Not missing — just unmatched on formatting.`,
+        fix: { label:'⚡ Ignore punctuation in key', apply: () => {
+          keyFields.forEach(f => { f.cfg.alnum = true; f.cfg.ignoreCase = true; });
+          runReconciliation();
+        }}
+      });
+    }
+  }
+
+  // --- duplicate key warning (informational, not auto-fixable) ---
+  if (dupA.size || dupB.size){
+    const extraA = Array.from(dupA.values()).reduce((a,c)=>a+(c-1),0);
+    const extraB = Array.from(dupB.values()).reduce((a,c)=>a+(c-1),0);
+    findings.push({
+      type:'duplicate-key', severity:'warn',
+      title:'Duplicate keys detected',
+      detail:`File A has ${dupA.size} key${dupA.size===1?'':'s'} that ${dupA.size===1?'appears':'appear'} more than once (${extraA} extra row${extraA===1?'':'s'} beyond the first). File B has ${dupB.size} such key${dupB.size===1?'':'s'} (${extraB} extra row${extraB===1?'':'s'}). Only the first occurrence of each key was used for matching — flagged rather than silently resolved, since duplicate keys are usually the actual bug.`,
+      fix: null
+    });
+  }
+
+  return { findings, weakFindings };
+}
+
+function diagnoseNumericField(f, breaksForField, total, findings, weakFindings){
+  const remaining = breaksForField.slice();
+  const used = new Set();
+
+  // sign flip: b ≈ -a
+  const signFlip = remaining.filter(x => x.fb.cmp.numeric && Math.abs(x.fb.cmp.b + x.fb.cmp.a) < 0.015 && x.fb.cmp.a !== 0);
+  if (signFlip.length >= 2){
+    signFlip.forEach(x => used.add(x));
+    findings.push({
+      type:'sign-flip', severity:'fixable', field:f.field,
+      title: `Sign convention flipped on "${f.field}"`,
+      detail: `${signFlip.length} of ${total} breaks have equal magnitude but opposite sign. The two systems disagree on debit/credit direction, not the amount.`,
+      fix: null,
+      dataFix: { items: signFlip, field: f, count: signFlip.length, reason: `Sign convention correction on "${f.field}"` }
+    });
+  }
+
+  // digit transposition
+  const transposed = remaining.filter(x => !used.has(x) && x.fb.cmp.numeric && x.fb.cmp.diff !== 0 && digitMultiset(x.fb.cmp.a) === digitMultiset(x.fb.cmp.b));
+  if (transposed.length >= 2){
+    transposed.forEach(x => used.add(x));
+    const ex = transposed[0].fb;
+    findings.push({
+      type:'transposition', severity:'info', field:f.field,
+      title: `Likely digit transposition on "${f.field}"`,
+      detail: `${transposed.length} of ${total} breaks have the exact same digits, just reordered (e.g. ${ex.cmp.a} vs ${ex.cmp.b}) — the single most common manual-entry error in finance. Worth a manual re-key check rather than a matching-rule fix.`,
+      fix: null,
+      dataFix: { items: transposed, field: f, count: transposed.length, reason: `Digit-transposition correction on "${f.field}"` }
+    });
+  }
+
+  // constant offset clusters (group by rounded diff)
+  const offsetGroups = {};
+  remaining.filter(x => !used.has(x)).forEach(x => {
+    const d = round2(x.fb.cmp.diff);
+    if (Math.abs(d) < 0.011) return; // handled by rounding-noise below
+    offsetGroups[d] = offsetGroups[d] || [];
+    offsetGroups[d].push(x);
+  });
+  Object.entries(offsetGroups).forEach(([d, items]) => {
+    if (items.length < 2) return;
+    items.forEach(x => used.add(x));
+    const dNum = parseFloat(d);
+    findings.push({
+      type:'constant-offset', severity:'info', field:f.field,
+      title: `Constant offset on "${f.field}"`,
+      detail: `${items.length} of ${total} breaks are all off by exactly ${dNum>0?'+':''}${dNum.toFixed(2)}. Looks like one fixed fee or adjustment, not ${items.length} separate problems.`,
+      fix: null,
+      dataFix: { items, field: f, count: items.length, reason: `Constant-offset correction on "${f.field}" (${dNum>0?'+':''}${dNum.toFixed(2)})` }
+    });
+  });
+
+  // constant ratio clusters
+  const ratioGroups = {};
+  remaining.filter(x => !used.has(x) && x.fb.cmp.ratio != null && isFinite(x.fb.cmp.ratio)).forEach(x => {
+    const r = Math.round(x.fb.cmp.ratio*1000)/1000;
+    if (Math.abs(r-1) < 0.001) return;
+    ratioGroups[r] = ratioGroups[r] || [];
+    ratioGroups[r].push(x);
+  });
+  Object.entries(ratioGroups).forEach(([r, items]) => {
+    const rNum = parseFloat(r);
+    // Ratios within 2% of 1.0 are exactly where independent, unrelated small-dollar
+    // noise on similarly-sized transactions coincidentally rounds to the same 3dp
+    // bucket (confirmed via a randomized stress test — two such false positives
+    // showed up from unrelated rows before this guard was added). A ratio that far
+    // from 1 is much more likely to be a real cause, so it only needs corroboration
+    // from 2 rows; a near-1.0 ratio needs a stronger signal (>=4) before we trust it.
+    const minSize = Math.abs(rNum - 1) < 0.02 ? 4 : 2;
+    if (items.length < minSize){
+      // Near-1.0 ratios with only 2-3 corroborating rows are exactly the
+      // zone a randomized stress test caught false-positiving on — real
+      // enough to mention, not enough to lead with. Still needs at least 2
+      // rows to be a "cluster" at all, and stays completely out of the
+      // way unless the user opts into the weaker-signals section.
+      if (Math.abs(rNum - 1) < 0.02 && items.length >= 2){
+        items.forEach(x => used.add(x));
+        weakFindings.push({
+          type:'constant-ratio-weak', severity:'weak', field:f.field,
+          title: `Possible constant ratio on "${f.field}" (low confidence)`,
+          detail: `Only ${items.length} of ${total} breaks are consistently ${rNum.toFixed(3)}× between the files — close enough to 1.0 that this could be coincidental rounding rather than a real FX/tax/units cause. Worth a manual look before trusting it.`,
+          fix: null,
+          dataFix: { items, field: f, count: items.length, reason: `Constant-ratio correction on "${f.field}" (${rNum.toFixed(3)}×, low confidence)` }
+        });
+      }
+      return;
+    }
+    items.forEach(x => used.add(x));
+    findings.push({
+      type:'constant-ratio', severity:'info', field:f.field,
+      title: `Constant ratio on "${f.field}"`,
+      detail: `${items.length} of ${total} breaks are all consistently ${rNum.toFixed(3)}× between the files. Usually FX conversion, tax, or a cents-vs-dollars mismatch — not random noise.`,
+      fix: null,
+      dataFix: { items, field: f, count: items.length, reason: `Constant-ratio correction on "${f.field}" (${rNum.toFixed(3)}×)` }
+    });
+  });
+
+  // rounding noise (tiny diffs)
+  const roundingNoise = remaining.filter(x => !used.has(x) && x.fb.cmp.numeric && Math.abs(x.fb.cmp.diff) > 0 && Math.abs(x.fb.cmp.diff) < 0.011);
+  if (roundingNoise.length >= 1){
+    roundingNoise.forEach(x => used.add(x));
+    const maxDiff = Math.max(...roundingNoise.map(x => Math.abs(x.fb.cmp.diff)));
+    findings.push({
+      type:'rounding-noise', severity:'fixable', field:f.field,
+      title: `Rounding noise on "${f.field}"`,
+      detail: `${roundingNoise.length} of ${total} breaks are all within ${maxDiff.toFixed(4)} — sub-cent rounding, not a real discrepancy.`,
+      fix: { label:`⚡ Set tolerance to ${(Math.ceil(maxDiff*100)/100+0.01).toFixed(2)}`, apply: () => {
+        const newTol = Math.ceil(maxDiff*100)/100 + 0.01;
+        state.tolerance = Math.max(state.tolerance, newTol);
+        $('#tolerance').value = state.tolerance;
+        runReconciliation();
+      }}
+    });
+  }
+}
+
+function diagnoseStringField(f, breaksForField, total, findings, weakFindings){
+  const candidates = [
+    { key:'trim', label:'trailing/leading whitespace', already: f.cfg.trim },
+    { key:'ignoreCase', label:'letter case', already: f.cfg.ignoreCase },
+    { key:'leadingZero', label:'leading zeros', already: f.cfg.leadingZero },
+    { key:'alnum', label:'punctuation/formatting', already: f.cfg.alnum },
+    { key:'date', label:'date format', already: f.cfg.date },
+    { key:'numeric', label:'number formatting (currency symbols, commas)', already: f.cfg.numeric }
+  ].filter(c => !c.already);
+
+  candidates.forEach(c => {
+    let resolvedCount = 0;
+    breaksForField.forEach(({fb}) => {
+      const testCfg = Object.assign({}, f.cfg, {[c.key]: true});
+      const cmp = compareField(fb.rawA, fb.rawB, testCfg, state.tolerance);
+      if (cmp.equal) resolvedCount++;
+    });
+    if (resolvedCount === 0) return;
+    const pct = resolvedCount/total;
+    if (pct < 0.34){
+      // Explains some breaks but not enough of the field to be the
+      // dominant cause — real signal, but applying the transform would
+      // affect every row on this field, including the ~2/3 it has nothing
+      // to do with. Below 10% is treated as noise and dropped entirely.
+      if (pct >= 0.10){
+        weakFindings.push({
+          type:'format-noise-weak-'+c.key, severity:'weak', field:f.field,
+          title: `Possible ${c.label} noise on "${f.field}" (low confidence)`,
+          detail: `Only ${resolvedCount} of ${total} breaks on this field are explained by ${c.label} — real, but not the majority cause, so normalizing it here would touch every row on this field, not just these ${resolvedCount}.`,
+          fix: { label:`⚡ Normalize ${c.label} anyway`, apply: () => {
+            f.cfg[c.key] = true;
+            runReconciliation();
+          }}
+        });
+      }
+      return;
+    }
+    findings.push({
+      type:'format-noise-'+c.key, severity:'fixable', field:f.field,
+      title: `${cap(c.label)} noise on "${f.field}"`,
+      detail: `${resolvedCount} of ${total} breaks on this field are pure ${c.label} differences — not real discrepancies.`,
+      fix: { label:`⚡ Normalize ${c.label}`, apply: () => {
+        f.cfg[c.key] = true;
+        runReconciliation();
+      }}
+    });
+  });
+}
+function cap(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
+
+/* ---------------------------------------------------------
+   RENDER: STEP 3 — RESULTS
+--------------------------------------------------------- */
+function renderResults(){
+  renderResultsHero();
+  renderScoreboard();
+  renderFieldBreakChart();
+  renderDateWarning();
+  renderCorrectionsPanel();
+  renderDiagnosisPanel();
+  renderTabs();
+  renderTable();
+}
+
+function renderDateWarning(){
+  const host = $('#date-warning');
+  host.innerHTML = '';
+  const warnings = state.results.dateWarnings;
+  if (!warnings || !warnings.length) return;
+  warnings.forEach(w => {
+    const current = w.field.cfg.dayFirst ? 'DD/MM' : 'MM/DD';
+    const other = w.field.cfg.dayFirst ? 'MM/DD' : 'DD/MM';
+    host.appendChild(el('div',{class:'warn-banner'},[
+      el('b',{},[`Ambiguous date format on "${w.field.field}"`]),
+      el('div',{class:'wb-row'},[
+        el('span',{},[`${w.count} value${w.count===1?'':'s'} like "${w.sample.join('", "')}" could be read as either MM/DD or DD/MM — currently parsed as ${current}.`]),
+        el('button',{class:'btn btn-sm', onclick: () => { w.field.cfg.dayFirst = !w.field.cfg.dayFirst; runReconciliation(); }},[`Switch to ${other}`])
+      ])
+    ]));
+  });
+}
+
+function renderResultsHero(){
+  const host = $('#results-hero');
+  host.innerHTML = '';
+  const r = state.results;
+  const m2oCount = r.manyToOne.length;
+  const resolvedUnits = r.matched.length + m2oCount;
+  const total = r.matched.length + r.valueBreaks.length + m2oCount + r.onlyA.length + r.onlyB.length;
+  const rate = total ? Math.round(resolvedUnits/total*100) : 0;
+
+  // --- match-rate ring (SVG circle, stroke-dasharray as the "fill") ---
+  const RAD = 46, CIRC = 2*Math.PI*RAD;
+  const dash = CIRC * (rate/100);
+  const ringColor = rate >= 90 ? 'var(--success-fill)' : rate >= 70 ? 'var(--warn-fill)' : 'var(--danger-fill)';
+  const ringWrap = document.createElement('div');
+  ringWrap.innerHTML = `<svg width="112" height="112" viewBox="0 0 112 112" style="transform:rotate(-90deg)">
+      <circle cx="56" cy="56" r="${RAD}" fill="none" stroke="var(--border)" stroke-width="10"/>
+      <circle cx="56" cy="56" r="${RAD}" fill="none" stroke="${ringColor}" stroke-width="10"
+        stroke-linecap="round" stroke-dasharray="${dash.toFixed(1)} ${CIRC.toFixed(1)}"
+        style="transition:stroke-dasharray .8s var(--ease);"/>
+    </svg>`;
+  const ringBox = el('div',{style:'position:relative;width:112px;height:112px;display:flex;align-items:center;justify-content:center;'},[
+    ringWrap.firstElementChild,
+    el('div',{style:'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;'},[
+      el('div',{class:'rate-num'},[rate+'%']),
+      el('div',{class:'rate-lbl'},['Match rate'])
+    ])
+  ]);
+  host.appendChild(el('div',{class:'rate-ring-card'},[ringBox]));
+
+  // --- per-bucket breakdown bars (same status-color language as the scorecards below) ---
+  const buckets = [
+    {label:'Matched', count:r.matched.length, color:'var(--success-fill)'},
+    {label:'Value breaks', count:r.valueBreaks.length, color:'var(--danger-fill)'}
+  ];
+  if (r.m2oUsed) buckets.push({label:'Many-to-one', count:m2oCount, color:'var(--m2o)'});
+  buckets.push({label:'Only in A', count:r.onlyA.length, color:'var(--warn-fill)'});
+  buckets.push({label:'Only in B', count:r.onlyB.length, color:'var(--warn-fill)'});
+  const maxCount = Math.max(1, ...buckets.map(b=>b.count));
+  const barsCard = el('div',{class:'bucket-bars'});
+  buckets.forEach(b => {
+    const pct = Math.round(b.count/maxCount*100);
+    barsCard.appendChild(el('div',{class:'bbar-row'},[
+      el('div',{class:'bbar-lbl'},[el('span',{class:'bbar-swatch',style:`background:${b.color}`}), b.label]),
+      el('div',{class:'bbar-track'},[el('div',{class:'bbar-fill',style:`width:${pct}%;background:${b.color}`})]),
+      el('div',{class:'bbar-count'},[String(b.count)])
+    ]));
+  });
+  host.appendChild(barsCard);
+}
+
+// Aggregates value-break rows by which mapped field actually disagreed, so the
+// diagnosis reads as "here is where the breaks concentrate" at a glance instead
+// of a flat count. Nominal categories (field names), so every bar takes the
+// same accent hue — color never re-encodes magnitude that bar length already
+// shows (dataviz method: categorical-vs-value-encoded bars).
+function renderFieldBreakChart(){
+  const host = $('#field-break-chart');
+  host.innerHTML = '';
+  const r = state.results;
+  if (!r || !r.valueBreaks.length) return;
+
+  const counts = new Map();
+  r.valueBreaks.forEach(vb => {
+    (vb.fieldBreaks || []).forEach(fb => {
+      counts.set(fb.field, (counts.get(fb.field) || 0) + 1);
+    });
+  });
+  if (!counts.size) return;
+
+  const rows = [...counts.entries()].sort((a,b) => b[1]-a[1]).slice(0, 8);
+  const maxCount = Math.max(1, ...rows.map(([,c]) => c));
+
+  const card = el('div',{class:'field-break-chart'});
+  card.appendChild(el('h4',{},['Breaks by field']));
+  rows.forEach(([field, count]) => {
+    const pct = Math.round(count/maxCount*100);
+    card.appendChild(el('div',{class:'fbar-row'},[
+      el('div',{class:'fbar-lbl', title:field},[field]),
+      el('div',{class:'fbar-track'},[el('div',{class:'fbar-fill',style:`width:${pct}%`})]),
+      el('div',{class:'fbar-count'},[String(count)])
+    ]));
+  });
+  host.appendChild(card);
+}
+
+function renderCorrectionsPanel(){
+  const host = $('#corrections-panel');
+  host.innerHTML = '';
+  if (!state.corrections.length) return;
+  const panel = el('div',{class:'corrections-panel'});
+  panel.appendChild(el('h3',{},[
+    svgIcon('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>'),
+    `${state.corrections.length} correction${state.corrections.length===1?'':'s'} applied from the diagnosis panel`
+  ]));
+  panel.appendChild(el('p',{class:'cp-desc'},[
+    'Every value below was rewritten in memory only, using the value the diagnosis engine already knew was correct — the other file’s own recorded value for that row. Your original files were never touched: both versions are exportable below, alongside a full changelog.'
+  ]));
+
+  const table = el('table',{class:'corrections-table'});
+  table.appendChild(el('thead',{},[el('tr',{}, ['File','Key','Field','Before','After','Reason'].map(h=>el('th',{},[h])))]));
+  const tbody = el('tbody');
+  state.corrections.forEach(c => {
+    tbody.appendChild(el('tr',{},[
+      el('td',{},['File '+c.file]),
+      el('td',{},[c.key]),
+      el('td',{},[c.field]),
+      el('td',{},[el('span',{class:'cp-old'},[String(c.oldValue ?? '')])]),
+      el('td',{},[el('span',{class:'cp-new'},[String(c.newValue ?? '')])]),
+      el('td',{},[c.reason])
+    ]));
+  });
+  table.appendChild(tbody);
+  panel.appendChild(el('div',{class:'corrections-table-scroll'},[table]));
+
+  const touchedA = state.corrections.some(c=>c.file==='A');
+  const touchedB = state.corrections.some(c=>c.file==='B');
+  const dls = el('div',{class:'cp-downloads'});
+  if (touchedA) dls.appendChild(el('button',{class:'btn btn-sm btn-primary', onclick:()=>exportFileRows('A','corrected')},[svgIcon('<path d="M12 3v13M12 16l-4-4M12 16l4-4"/><path d="M5 19h14"/>'),'Corrected File A']));
+  if (touchedB) dls.appendChild(el('button',{class:'btn btn-sm btn-primary', onclick:()=>exportFileRows('B','corrected')},[svgIcon('<path d="M12 3v13M12 16l-4-4M12 16l4-4"/><path d="M5 19h14"/>'),'Corrected File B']));
+  if (touchedA) dls.appendChild(el('button',{class:'btn btn-sm', onclick:()=>exportFileRows('A','original')},['Original File A']));
+  if (touchedB) dls.appendChild(el('button',{class:'btn btn-sm', onclick:()=>exportFileRows('B','original')},['Original File B']));
+  dls.appendChild(el('button',{class:'btn btn-sm btn-ghost', onclick: exportChangelog},['Changelog (CSV)']));
+  panel.appendChild(dls);
+
+  host.appendChild(panel);
+}
+
+function renderScoreboard(){
+  const r = state.results;
+  const m2oCount = r.manyToOne.length;
+  const resolvedUnits = r.matched.length + m2oCount;
+  const total = r.matched.length + r.valueBreaks.length + m2oCount + r.onlyA.length + r.onlyB.length;
+  const rate = total ? Math.round(resolvedUnits/total*100) : 0;
+  const sb = $('#scoreboard');
+  sb.innerHTML = '';
+  const cards = [
+    ['matched','Matched', r.matched.length],
+    ['breaks','Value breaks', r.valueBreaks.length],
+    ['m2o','Many-to-one', m2oCount],
+    ['onlyA','Only in A', r.onlyA.length],
+    ['onlyB','Only in B', r.onlyB.length],
+    ['rate','Match rate', rate+'%']
+  ];
+  cards.forEach(([cls,label,num]) => {
+    sb.appendChild(el('div',{class:'score-card '+cls},[
+      el('div',{class:'num'},[String(num)]),
+      el('div',{class:'lbl'},[label])
+    ]));
+  });
+}
+
+function renderFindingNode(f){
+  const cls = f.severity === 'fixable' ? 'fixable' : (f.severity === 'warn' ? 'fixable' : (f.severity==='info'?'info':(f.severity==='weak'?'weak':'')));
+  const textBox = el('div',{class:'ftext'},[
+    el('div',{class:'ftitle'},[f.title]),
+    el('div',{class:'fdetail'},[f.detail])
+  ]);
+  const node = el('div',{class:'finding '+cls},[textBox]);
+  if (f.fix){
+    const actions = el('div',{class:'factions'},[
+      el('button',{class:'btn btn-sm btn-primary fbtn', onclick: () => { f.fix.apply(); }},[f.fix.label])
+    ]);
+    node.appendChild(actions);
+  }
+  if (f.dataFix){
+    const df = f.dataFix;
+    const previewHost = el('div',{});
+    const box = el('div',{class:'datafix-box'},[
+      el('span',{class:'df-label'},[`Apply this as an actual data correction to ${df.count} row${df.count===1?'':'s'}, matching one file to the other:`]),
+      el('button',{class:'df-btn', onclick: () => { previewHost.innerHTML=''; previewHost.appendChild(renderDataFixPreview(df, 'A')); }},[
+        svgIcon('<path d="M19 12H5M5 12l6-6M5 12l6 6"/>'),
+        'Correct File A to match B'
+      ]),
+      el('button',{class:'df-btn', onclick: () => { previewHost.innerHTML=''; previewHost.appendChild(renderDataFixPreview(df, 'B')); }},[
+        'Correct File B to match A',
+        svgIcon('<path d="M5 12h14M13 6l6 6-6 6"/>')
+      ])
+    ]);
+    node.appendChild(box);
+    node.appendChild(previewHost);
+  }
+  return node;
+}
+
+// A one-line, plain-English synopsis of the diagnosis panel below it — the
+// "summary" the assignment's optional workflow step asks for. Built by
+// ranking the findings themselves (by how many rows each one explains),
+// not by a model call: every word traces back to a finding already visible
+// on screen, so the summary can't say anything the panel doesn't also show,
+// which matters more here than sounding clever — see TECHNICAL_DOCUMENTATION.md
+// for why this app treats "explainable" as a hard constraint, not a nicety.
+function buildDiagnosisSummary(findings, r){
+  if (!findings || !findings.length) return null;
+  const ranked = findings
+    .map(f => ({ title: f.title, count: f.dataFix ? f.dataFix.count : null }))
+    .sort((a,b) => (b.count||0) - (a.count||0));
+  const named = ranked.slice(0,3).map(x => x.count ? `${x.title.toLowerCase()} (${x.count} row${x.count===1?'':'s'})` : x.title.toLowerCase());
+  const rest = ranked.length - named.length;
+  const totalBreaks = r.valueBreaks.length;
+  let out = totalBreaks
+    ? `${totalBreaks} value break${totalBreaks===1?'':'s'} found. `
+    : '';
+  out += `The diagnosis narrows to ${ranked.length} pattern${ranked.length===1?'':'s'}: ${named.join(', ')}`;
+  out += rest > 0 ? `, and ${rest} more below.` : '.';
+  return out;
+}
+
+function renderDiagnosisPanel(){
+  const wrap = $('#diagnosis-list');
+  wrap.innerHTML = '';
+  const { findings, weakFindings } = state.diagnoses;
+  if (!findings.length){
+    wrap.appendChild(el('div',{class:'empty-good'},[
+      svgIcon('<path d="M4 13l5 5L20 6"/>'),
+      'No systemic patterns detected — remaining breaks look like genuine one-off discrepancies.'
+    ]));
+  } else {
+    const summary = buildDiagnosisSummary(findings, state.results);
+    if (summary) wrap.appendChild(el('div',{class:'diagnosis-summary'},[
+      svgIcon('<path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>'),
+      summary
+    ]));
+    findings.forEach(f => wrap.appendChild(renderFindingNode(f)));
+  }
+
+  // Weak signals: real patterns that didn't clear the confidence bar above
+  // (too few corroborating rows, or too small a share of a field's breaks
+  // explained). Collapsed by default so they never compete for attention
+  // with the findings the tool actually trusts — but still one click away,
+  // since a human reviewer might reasonably weigh them differently.
+  if (weakFindings && weakFindings.length){
+    const details = el('details',{class:'weak-findings'},[
+      el('summary',{},[`${weakFindings.length} weaker signal${weakFindings.length===1?'':'s'} (low confidence — click to review)`])
+    ]);
+    const body = el('div',{class:'weak-findings-body'});
+    weakFindings.forEach(f => body.appendChild(renderFindingNode(f)));
+    details.appendChild(body);
+    wrap.appendChild(details);
+  }
+}
+
+// Preview-before-apply for a data correction: every affected row shown with
+// its own checkbox (checked by default, so "Apply" with no changes behaves
+// exactly like the old one-click version), so a row that looks wrong on a
+// second look can be excluded without abandoning the other N-1.
+function renderDataFixPreview(df, target){
+  const rowsInfo = df.items.map(({vb, fb}) => {
+    const targetRow = target === 'A' ? vb.rowA : vb.rowB;
+    const targetCol = target === 'A' ? df.field.colA : df.field.colB;
+    const sourceRaw = target === 'A' ? fb.rawB : fb.rawA;
+    return { vb, fb, targetCol, current: targetRow[targetCol], proposed: sourceRaw };
+  });
+
+  const checkboxes = [];
+  const tbody = el('tbody');
+  rowsInfo.forEach(info => {
+    const chk = el('input',{type:'checkbox'});
+    chk.checked = true;
+    checkboxes.push({chk, vb: info.vb, fb: info.fb});
+    tbody.appendChild(el('tr',{},[
+      el('td',{},[chk]),
+      el('td',{},[info.vb.key.replace(/␟/g,' | ')]),
+      el('td',{},[info.targetCol]),
+      el('td',{},[el('span',{class:'cp-old'},[String(info.current ?? '')])]),
+      el('td',{},[el('span',{class:'cp-new'},[String(info.proposed ?? '')])])
+    ]));
+  });
+  const table = el('table',{class:'corrections-table'},[
+    el('thead',{},[el('tr',{}, ['','Key','Column','Current','Will become'].map(h=>el('th',{},[h])))]),
+    tbody
+  ]);
+
+  const countLabel = el('span',{class:'df-preview-count'},[`${df.items.length} selected`]);
+  const updateCount = () => { countLabel.textContent = `${checkboxes.filter(c=>c.chk.checked).length} selected`; };
+  checkboxes.forEach(c => c.chk.addEventListener('change', updateCount));
+
+  const box = el('div',{class:'df-preview'},[
+    el('div',{class:'corrections-table-scroll', style:'max-height:180px;'},[table]),
+    el('div',{class:'df-preview-actions'},[
+      el('button',{class:'btn btn-sm', onclick: () => { checkboxes.forEach(c=>c.chk.checked=true); updateCount(); }},['Select all']),
+      el('button',{class:'btn btn-sm', onclick: () => { checkboxes.forEach(c=>c.chk.checked=false); updateCount(); }},['Select none']),
+      countLabel,
+      el('span',{style:'flex:1;'}),
+      el('button',{class:'btn btn-sm btn-ghost', onclick: () => box.remove()},['Cancel']),
+      el('button',{class:'btn btn-sm btn-primary', onclick: () => {
+        const selected = checkboxes.filter(c=>c.chk.checked).map(c=>({vb:c.vb, fb:c.fb}));
+        if (!selected.length){ toast('No rows selected.'); return; }
+        applyDataCorrection(selected, df.field, target, df.reason);
+      }},['Apply to selected rows →'])
+    ])
+  ]);
+  return box;
+}
+
+const TAB_DEFS = [
+  {key:'matched', label:'Matched'},
+  {key:'valueBreaks', label:'Value breaks'},
+  {key:'manyToOne', label:'Many-to-one'},
+  {key:'onlyA', label:'Only in A'},
+  {key:'onlyB', label:'Only in B'}
+];
+
+function activeTabDefs(){
+  // Hide the many-to-one tab entirely when that pass wasn't used this run —
+  // a permanent zero for a feature nobody turned on is just noise.
+  return TAB_DEFS.filter(t => t.key !== 'manyToOne' || state.results.m2oUsed);
+}
+
+function renderTabs(){
+  const wrap = $('#result-tabs');
+  wrap.innerHTML = '';
+  const defs = activeTabDefs();
+  if (!defs.find(t => t.key === state.currentTab)) state.currentTab = 'matched';
+  defs.forEach(t => {
+    const count = state.results[t.key].length;
+    const tab = el('div', {class:'tab'+(state.currentTab===t.key?' active':''), onclick: () => { state.currentTab = t.key; state.tableSearch = ''; const si = $('#table-search'); if (si) si.value = ''; renderTabs(); renderTable(); }},
+      [t.label, el('span',{class:'count'},[String(count)])]);
+    wrap.appendChild(tab);
+  });
+}
+
+// Free-text row filter for the results table. Searches every visible cell
+// value for the current tab (both sides of a value-break row, member keys
+// on a many-to-one group) rather than one fixed column, so it works the
+// same way regardless of which two files were loaded.
+function rowMatchesSearch(key, item, needle){
+  if (!needle) return true;
+  const hay = [];
+  if (key === 'matched' || key === 'valueBreaks'){
+    hay.push(...Object.values(item.rowA || {}));
+    hay.push(...Object.values(item.rowB || {}));
+  } else if (key === 'manyToOne'){
+    hay.push(item.primary && item.primary.key, item.target, item.sum, item.diff);
+    (item.members || []).forEach(m => hay.push(m.key));
+  } else {
+    hay.push(...Object.values(item.row || {}));
+  }
+  return hay.some(v => v != null && String(v).toLowerCase().includes(needle));
+}
+
+function renderTable(){
+  const table = $('#results-table');
+  table.innerHTML = '';
+  const r = state.results;
+  const key = state.currentTab;
+  const needle = state.tableSearch.trim().toLowerCase();
+  const allData = r[key];
+  const data = needle ? allData.filter(item => rowMatchesSearch(key, item, needle)) : allData;
+  const LIMIT = 200;
+  if (needle){
+    $('#table-hint').textContent = data.length > LIMIT
+      ? `Showing first ${LIMIT} of ${data.length} matching rows (${allData.length} total). Use export for the full set.`
+      : `Showing ${data.length} of ${allData.length} rows matching "${state.tableSearch.trim()}".`;
+  } else {
+    $('#table-hint').textContent = data.length > LIMIT
+      ? `Showing first ${LIMIT} of ${data.length} rows. Use export for the full set.`
+      : `Showing all ${data.length} rows.`;
+  }
+
+  const thead = el('thead');
+  const tbody = el('tbody');
+  const showRule = r.rulesUsed && (key === 'matched' || key === 'valueBreaks');
+
+  if (key === 'matched'){
+    const cols = [...r.keyFields, ...r.compareFields];
+    const headerCells = cols.map(c => el('th',{},[c.field]));
+    if (showRule) headerCells.push(el('th',{},['Matched via']));
+    thead.appendChild(el('tr', {}, headerCells));
+    data.slice(0,LIMIT).forEach(m => {
+      const tds = cols.map(c => el('td',{},[String(m.rowA[c.colA] ?? '')]));
+      if (showRule) tds.push(el('td',{}, [el('span',{class:'rule-badge'},[m.ruleName || 'primary'])]));
+      tbody.appendChild(el('tr', {}, tds));
+    });
+  } else if (key === 'valueBreaks'){
+    const cols = [...r.keyFields, ...r.compareFields];
+    const headerCells = cols.map(c => el('th',{},[c.field]));
+    if (showRule) headerCells.push(el('th',{},['Matched via']));
+    thead.appendChild(el('tr', {}, headerCells));
+    data.slice(0,LIMIT).forEach(vb => {
+      const brokenIds = new Set(vb.fieldBreaks.map(b=>b.fieldId));
+      const tds = cols.map(c => {
+        if (c.isKey) return el('td',{},[String(vb.rowA[c.colA] ?? '')]);
+        const broken = brokenIds.has(c.id);
+        const a = vb.rowA[c.colA] ?? '', b = vb.rowB[c.colB] ?? '';
+        if (broken){
+          return el('td',{}, [el('span',{class:'cell-diff'},[`A: ${a}  →  B: ${b}`])]);
+        }
+        return el('td',{class:'cell-ok'},[String(a)]);
+      });
+      if (showRule) tds.push(el('td',{}, [el('span',{class:'rule-badge'},[vb.ruleName || 'primary'])]));
+      tbody.appendChild(el('tr',{},tds));
+    });
+  } else if (key === 'manyToOne'){
+    thead.appendChild(el('tr', {}, [
+      el('th',{},['Side']), el('th',{},['Single record']), el('th',{},['Target amount']),
+      el('th',{},['Matched against']), el('th',{},['Sum']), el('th',{},['Diff']), el('th',{},['Member keys'])
+    ]));
+    data.slice(0,LIMIT).forEach(g => {
+      const singleLabel = g.side === 'A' ? 'A → many B' : 'B → many A';
+      const primaryKeyStr = g.primary.key.replace(/␟/g,' | ');
+      const memberKeys = g.members.map(m => m.key.replace(/␟/g,' | ')).join(', ');
+      tbody.appendChild(el('tr', {}, [
+        el('td',{},[singleLabel]),
+        el('td',{},[primaryKeyStr]),
+        el('td',{},[g.target.toFixed(2)]),
+        el('td',{},[String(g.members.length) + ' records']),
+        el('td',{},[g.sum.toFixed(2)]),
+        el('td',{},[g.diff.toFixed(2)]),
+        el('td',{class:'member-list'},[memberKeys])
+      ]));
+    });
+  } else {
+    const side = key === 'onlyA' ? 'A' : 'B';
+    const headers = side === 'A' ? state.fileA.headers : state.fileB.headers;
+    const dupKeys = side === 'A' ? r.dupKeysA : r.dupKeysB;
+    const headerCells = headers.map(h => el('th',{},[h]));
+    headerCells.push(el('th',{},['']));
+    thead.appendChild(el('tr', {}, headerCells));
+    data.slice(0,LIMIT).forEach(o => {
+      const tds = headers.map(h => el('td',{},[String(o.row[h] ?? '')]));
+      const isDup = dupKeys && dupKeys.has(o.key);
+      tds.push(el('td',{}, isDup ? [el('span',{class:'dup-tag'},['Duplicate key'])] : []));
+      tbody.appendChild(el('tr', {}, tds));
+    });
+  }
+  table.appendChild(thead);
+  table.appendChild(tbody);
+}
+
+/* ---------------------------------------------------------
+   EXPORT
+--------------------------------------------------------- */
+function csvEscape(v){
+  const s = v == null ? '' : String(v);
+  if (/[",\n]/.test(s)) return '"' + s.replace(/"/g,'""') + '"';
+  return s;
+}
+function downloadCSV(rows, headers, filename){
+  const lines = [headers.map(csvEscape).join(',')];
+  rows.forEach(r => lines.push(r.map(csvEscape).join(',')));
+  const blob = new Blob([lines.join('\n')], {type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function exportCurrentView(){
+  const r = state.results;
+  const key = state.currentTab;
+  const needle = state.tableSearch.trim().toLowerCase();
+  const data = needle ? r[key].filter(item => rowMatchesSearch(key, item, needle)) : r[key];
+  if (key === 'matched'){
+    const cols = [...r.keyFields, ...r.compareFields];
+    const headers = cols.map(c=>c.field).concat(r.rulesUsed ? ['Matched via'] : []);
+    const rows = data.map(m => cols.map(c => m.rowA[c.colA] ?? '').concat(r.rulesUsed ? [m.ruleName || 'primary'] : []));
+    downloadCSV(rows, headers, 'trueup_matched.csv');
+  } else if (key === 'valueBreaks'){
+    const cols = [...r.keyFields, ...r.compareFields];
+    const headers = [];
+    cols.forEach(c => { if (c.isKey) headers.push(c.field); else headers.push(c.field+' (A)', c.field+' (B)'); });
+    if (r.rulesUsed) headers.push('Matched via');
+    const rows = data.map(vb => {
+      const out = [];
+      cols.forEach(c => {
+        if (c.isKey) out.push(vb.rowA[c.colA] ?? '');
+        else { out.push(vb.rowA[c.colA] ?? ''); out.push(vb.rowB[c.colB] ?? ''); }
+      });
+      if (r.rulesUsed) out.push(vb.ruleName || 'primary');
+      return out;
+    });
+    downloadCSV(rows, headers, 'trueup_value_breaks.csv');
+  } else if (key === 'manyToOne'){
+    const headers = ['Side','Single record key','Target amount','Matched against (count)','Sum','Diff','Member keys'];
+    const rows = data.map(g => [
+      g.side === 'A' ? 'A -> many B' : 'B -> many A',
+      g.primary.key.replace(/␟/g,' | '),
+      g.target.toFixed(2),
+      String(g.members.length),
+      g.sum.toFixed(2),
+      g.diff.toFixed(2),
+      g.members.map(m => m.key.replace(/␟/g,' | ')).join('; ')
+    ]);
+    downloadCSV(rows, headers, 'trueup_many_to_one.csv');
+  } else {
+    const side = key === 'onlyA' ? 'A' : 'B';
+    const headers = side === 'A' ? state.fileA.headers : state.fileB.headers;
+    const dupKeys = side === 'A' ? r.dupKeysA : r.dupKeysB;
+    const outHeaders = headers.concat(['Duplicate key?']);
+    const rows = data.map(o => headers.map(h => o.row[h] ?? '').concat([dupKeys && dupKeys.has(o.key) ? 'yes' : '']));
+    downloadCSV(rows, outHeaders, `trueup_only_in_${side}.csv`);
+  }
+  toast('Exported CSV.');
+}
+
+// Corrected/original file export — the "make the change, then download both
+// the edited file and the untouched original" flow. `which` is 'corrected'
+// (state.fileX.rows, live working copy, reflects every applied correction)
+// or 'original' (state.fileX.originalRows, the untouched snapshot taken at
+// load time — corrections never write to this array).
+// Writes rows back out in whatever format the source file actually was —
+// XLSX in, XLSX out — rather than silently downgrading everything to CSV.
+// Falls back to CSV if SheetJS never loaded (e.g. the CDN is unreachable);
+// same fallback the rest of the app already relies on for XLSX parsing.
+function downloadRowsMatchingFormat(rows, headers, baseName, sourceName){
+  const isXlsx = /\.(xlsx|xls)$/i.test(sourceName || '');
+  if (isXlsx && typeof XLSX !== 'undefined'){
+    try{
+      const aoa = [headers, ...rows];
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+      XLSX.writeFile(wb, baseName + '.xlsx');
+      return 'xlsx';
+    }catch(e){ /* fall through to CSV below */ }
+  }
+  downloadCSV(rows, headers, baseName + '.csv');
+  return 'csv';
+}
+
+function exportFileRows(side, which){
+  const f = side === 'A' ? state.fileA : state.fileB;
+  const rows = which === 'corrected' ? f.rows : f.originalRows;
+  const headers = f.headers;
+  const outRows = rows.map(row => headers.map(h => row[h] ?? ''));
+  const format = downloadRowsMatchingFormat(outRows, headers, `trueup_${which}_file_${side.toLowerCase()}`, f.name);
+  toast(`Exported ${which === 'corrected' ? 'corrected' : 'original'} File ${side} (${format.toUpperCase()}).`);
+}
+
+function exportChangelog(){
+  const headers = ['File','Row key','Field','Before','After','Reason'];
+  const rows = state.corrections.map(c => [c.file, c.key, c.field, c.oldValue ?? '', c.newValue ?? '', c.reason]);
+  downloadCSV(rows, headers, 'trueup_changelog.csv');
+  toast('Exported changelog.');
+}
+
+function exportAllBreaks(){
+  const r = state.results;
+  const headers = ['Status','Key','Field','Value in A','Value in B'];
+  const rows = [];
+  r.valueBreaks.forEach(vb => {
+    vb.fieldBreaks.forEach(fb => {
+      rows.push([r.rulesUsed ? `Value break (${vb.ruleName||'primary'})` : 'Value break', vb.key.replace(/␟/g,' | '), fb.field, fb.rawA ?? '', fb.rawB ?? '']);
+    });
+  });
+  r.manyToOne.forEach(g => {
+    const label = g.side === 'A' ? 'Many-to-one (A -> many B)' : 'Many-to-one (B -> many A)';
+    rows.push([label, g.primary.key.replace(/␟/g,' | '), 'sum vs target', g.sum.toFixed(2), g.target.toFixed(2)]);
+    g.members.forEach(m => rows.push(['  member', m.key.replace(/␟/g,' | '), '', JSON.stringify(m.row), '']));
+  });
+  r.onlyA.forEach(o => rows.push(['Only in A', o.key.replace(/␟/g,' | '), '', JSON.stringify(o.row), '']));
+  r.onlyB.forEach(o => rows.push(['Only in B', o.key.replace(/␟/g,' | '), '', '', JSON.stringify(o.row)]));
+  downloadCSV(rows, headers, 'trueup_all_breaks.csv');
+  toast('Exported all breaks.');
+}
+
+/* ---------------------------------------------------------
+   RECON CERTIFICATE — one-page, standalone HTML summary of the run:
+   file identity (with SHA-256 hashes where available), the exact config
+   used, the scoreboard, every diagnosis finding, and every correction
+   actually applied. The audience is an auditor or reviewer who wasn't in
+   the room — everything they'd ask "how do I know this is what actually
+   ran" is answered on the page itself, not by trusting a screenshot.
+--------------------------------------------------------- */
+function escapeHtml(s){
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function fileIdentityBlock(label, f){
+  if (!f) return `<tr><td>${label}</td><td colspan="3">— not loaded —</td></tr>`;
+  const hash = f.sha256 ? f.sha256 : (f.sha256 === null && f.sourceFileName && /sample data/.test(f.sourceFileName) ? 'n/a — sample data, not a real file' : 'not computed (still hashing, or crypto.subtle unavailable in this context)');
+  return `<tr>
+    <td>${label}</td>
+    <td>${escapeHtml(f.sourceFileName || f.name)}</td>
+    <td>${f.rows.length.toLocaleString()} rows × ${f.headers.length} cols</td>
+    <td class="mono">${escapeHtml(hash)}</td>
+  </tr>`;
+}
+
+function generateCertificateHtml(){
+  const r = state.results;
+  const { findings, weakFindings } = state.diagnoses;
+  const now = new Date();
+  const genStamp = now.toString();
+
+  const mainKeyFields = r.keyFields || [];
+  const compareFields = r.compareFields || [];
+  const keyFieldsSummary = mainKeyFields.map(f => escapeHtml(f.field)).join(', ') || '(none)';
+  const compareFieldsSummary = compareFields.map(f => {
+    const flags = Object.entries(f.cfg).filter(([k,v]) => v === true).map(([k]) => k);
+    return escapeHtml(f.field) + (flags.length ? ` <span class="mono muted">(${flags.join(', ')})</span>` : '');
+  }).join(', ') || '(none)';
+
+  const rulesBlock = r.rulesUsed ? `
+    <h3>Rule-based matching (waterfall)</h3>
+    <table class="cert-table">
+      <thead><tr><th>#</th><th>Rule</th><th>Key fields</th><th>Tolerance</th><th>Overrides</th></tr></thead>
+      <tbody>
+        ${state.rules.filter(rule => rule.keyFieldIds && rule.keyFieldIds.length).map((rule, i) => {
+          const kf = fieldsById(rule.keyFieldIds).map(f => escapeHtml(f.field)).join(', ');
+          const ov = rule.overrides ? Object.entries(rule.overrides).filter(([,v]) => v).map(([k]) => k).join(', ') : '';
+          return `<tr><td>${i+1}</td><td>${escapeHtml(rule.name)}</td><td>${kf}</td><td>${rule.tolerance != null ? rule.tolerance : '(global)'}</td><td>${ov || '—'}</td></tr>`;
+        }).join('')}
+      </tbody>
+    </table>` : '';
+
+  const m2oBlock = r.m2oUsed ? `<p><b>Many-to-one matching:</b> enabled (amount field: ${escapeHtml(state.mapping.find(f=>f.id===state.m2o.amountFieldId)?.field || '?')}${state.m2o.groupFieldId ? `, grouped by ${escapeHtml(state.mapping.find(f=>f.id===state.m2o.groupFieldId)?.field || '?')}` : ''}, max group size ${state.m2o.maxGroupSize})</p>` : '';
+
+  const matchedCount = r.matched.length;
+  const m2oCount = r.manyToOne.length;
+  const breaksCount = r.valueBreaks.length;
+  const onlyACount = r.onlyA.length;
+  const onlyBCount = r.onlyB.length;
+  const resolvedUnits = matchedCount + m2oCount;
+  const totalUnits = resolvedUnits + breaksCount + onlyACount + onlyBCount;
+  const matchRate = totalUnits ? Math.round((resolvedUnits/totalUnits)*1000)/10 : 0;
+
+  const findingsRows = findings.length ? findings.map(f => `<tr><td>${escapeHtml(f.severity)}</td><td>${escapeHtml(f.title)}</td><td>${escapeHtml(f.detail)}</td></tr>`).join('') : '<tr><td colspan="3">None — remaining breaks look like genuine one-off discrepancies.</td></tr>';
+  const weakRows = (weakFindings && weakFindings.length) ? weakFindings.map(f => `<tr><td>${escapeHtml(f.title)}</td><td>${escapeHtml(f.detail)}</td></tr>`).join('') : '';
+
+  const corrections = state.corrections || [];
+  const correctionsRows = corrections.length ? corrections.map(c => `<tr><td>${escapeHtml(c.file)}</td><td class="mono">${escapeHtml(c.key.replace(/␟/g,' | '))}</td><td>${escapeHtml(c.field)}</td><td class="mono">${escapeHtml(c.oldValue)}</td><td class="mono">${escapeHtml(c.newValue)}</td><td>${escapeHtml(c.reason)}</td></tr>`).join('') : '';
+
+  return `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>TrueUp Reconciliation Certificate</title>
+<style>
+  body{font:14px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1a1f24;max-width:920px;margin:40px auto;padding:0 24px;}
+  h1{font-size:22px;margin-bottom:2px;}
+  h2{font-size:15px;margin-top:32px;border-bottom:2px solid #1a1f24;padding-bottom:6px;}
+  h3{font-size:13.5px;margin-top:20px;color:#444;}
+  .sub{color:#666;margin-top:0;font-size:13px;}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:12.5px;}
+  table.cert-table th, table.cert-table td, table.summary-table th, table.summary-table td{text-align:left;padding:6px 8px;border-bottom:1px solid #ddd;vertical-align:top;}
+  table th{background:#f4f4f4;font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:#555;}
+  .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;word-break:break-all;}
+  .muted{color:#888;}
+  .scorebox{display:flex;gap:14px;flex-wrap:wrap;margin:14px 0;}
+  .scorebox div{background:#f7f7f7;border:1px solid #e2e2e2;border-radius:8px;padding:10px 16px;min-width:110px;}
+  .scorebox b{display:block;font-size:20px;}
+  .scorebox span{font-size:11px;color:#666;text-transform:uppercase;letter-spacing:.02em;}
+  .footer-disclaimer{margin-top:40px;padding-top:14px;border-top:1px solid #ccc;font-size:11.5px;color:#777;}
+</style></head>
+<body>
+  <h1>TrueUp — Reconciliation Certificate</h1>
+  <p class="sub">Generated ${escapeHtml(genStamp)}</p>
+
+  <h2>Files reconciled</h2>
+  <table class="summary-table">
+    <thead><tr><th>Side</th><th>Source</th><th>Size</th><th>SHA-256</th></tr></thead>
+    <tbody>
+      ${fileIdentityBlock('File A', state.fileA)}
+      ${fileIdentityBlock('File B', state.fileB)}
+    </tbody>
+  </table>
+
+  <h2>Configuration used</h2>
+  <p><b>Composite key:</b> ${keyFieldsSummary}</p>
+  <p><b>Compared fields:</b> ${compareFieldsSummary}</p>
+  <p><b>Global tolerance:</b> ${state.tolerance}</p>
+  ${m2oBlock}
+  ${rulesBlock}
+
+  <h2>Results</h2>
+  <div class="scorebox">
+    <div><b>${matchRate}%</b><span>Match rate</span></div>
+    <div><b>${matchedCount}</b><span>Matched</span></div>
+    <div><b>${breaksCount}</b><span>Value breaks</span></div>
+    <div><b>${m2oCount}</b><span>Many-to-one groups</span></div>
+    <div><b>${onlyACount}</b><span>Only in A</span></div>
+    <div><b>${onlyBCount}</b><span>Only in B</span></div>
+  </div>
+
+  <h2>Diagnosis findings</h2>
+  <table class="cert-table">
+    <thead><tr><th>Severity</th><th>Finding</th><th>Detail</th></tr></thead>
+    <tbody>${findingsRows}</tbody>
+  </table>
+  ${weakRows ? `<h3>Weaker signals (low confidence, reviewed but not auto-surfaced)</h3><table class="cert-table"><thead><tr><th>Finding</th><th>Detail</th></tr></thead><tbody>${weakRows}</tbody></table>` : ''}
+
+  <h2>Data corrections applied this session</h2>
+  ${corrections.length ? `<table class="cert-table"><thead><tr><th>File</th><th>Row key</th><th>Field</th><th>Before</th><th>After</th><th>Reason</th></tr></thead><tbody>${correctionsRows}</tbody></table>` : '<p class="muted">None — results reflect the files exactly as loaded.</p>'}
+
+  <div class="footer-disclaimer">
+    Generated by TrueUp, a prototype reconciliation tool. This certificate documents what the tool found and did during this session — it is not an audit opinion, and file hashes attest only to the bytes loaded into this browser tab, not to any external chain of custody. Verify independently before relying on it for anything that matters.
+  </div>
+</body></html>`;
+}
+
+function exportCertificate(){
+  if (!state.results){ toast('Run a reconciliation first.'); return; }
+  const html = generateCertificateHtml();
+  const blob = new Blob([html], {type:'text/html;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'trueup_recon_certificate.html';
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  toast('Exported recon certificate.');
+}
+
+/* ---------------------------------------------------------
+   SAMPLE DATA
+--------------------------------------------------------- */
+function loadSampleData(){
+  const { ledger, bank } = generateSampleData();
+  state.fileA = { name:'internal_ledger.csv', headers:['Reference','Date','Description','Amount'], rows: ledger, originalRows: cloneRows(ledger), sourceFileName:'internal_ledger.csv (sample data)', sha256: null };
+  state.fileB = { name:'bank_statement.csv', headers:['Reference','Date','Description','Amount'], rows: bank, originalRows: cloneRows(bank), sourceFileName:'bank_statement.csv (sample data)', sha256: null };
+  state.corrections = [];
+  $('#dz-a').classList.add('loaded');
+  $('#dz-a-name').textContent = `internal_ledger.csv — ${ledger.length} rows, 4 cols`;
+  $('#dz-b').classList.add('loaded');
+  $('#dz-b-name').textContent = `bank_statement.csv — ${bank.length} rows, 4 cols`;
+  toast('Sample data loaded — real-world problems baked in.');
+  maybeAdvanceToConfigure();
+}
+
+function row(ref, date, desc, amount){
+  const o = { Reference: ref, Date: date, Description: desc, Amount: String(amount) };
+  Object.defineProperty(o, '__rid', { value: uid(), enumerable:false });
+  return o;
+}
+
+function generateSampleData(){
+  const ledger = [];
+  const bank = [];
+
+  // clean matches (some with currency-formatted bank amounts, proving numeric transform robustness)
+  const cleanSeed = [
+    ['REF-5001','2026-01-20','ATM Withdrawal Fee', 12.00, '$12.00'],
+    ['REF-5002','2026-01-21','Wire Transfer In', 5400.00, '5,400.00'],
+    ['REF-5003','2026-01-22','Office Rent', 3000.00, '3000.00'],
+    ['REF-5004','2026-01-23','Payroll Tax Deposit', 890.40, '890.40'],
+    ['REF-5005','2026-01-24','Vendor Payment - Acme Supplies', 640.00, '640.00'],
+    ['REF-5006','2026-01-25','Interest Earned', 3.15, '3.15'],
+    ['REF-5007','2026-01-26','Card Processing Fee', 88.20, '$88.20'],
+    ['REF-5008','2026-01-27','Client Deposit', 1250.00, '1250.00'],
+  ];
+  cleanSeed.forEach(([ref,date,desc,amtA,amtBstr]) => {
+    ledger.push(row(ref,date,desc,amtA));
+    bank.push(row(ref,date,desc,amtBstr));
+  });
+
+  // 1) settlement lag: date +2 days in bank (4 rows)
+  [
+    ['REF-1002','2026-01-06','Client Invoice Payment', 2500.50],
+    ['REF-1003','2026-01-07','Office Supplies Purchase', 150.00],
+    ['REF-1004','2026-01-08','Monthly Subscription Fee', 49.99],
+    ['REF-1005','2026-01-09','Consulting Fee Payment', 3200.00],
+  ].forEach(([ref,date,desc,amt]) => {
+    ledger.push(row(ref,date,desc,amt));
+    const d = new Date(date); d.setDate(d.getDate()+2);
+    bank.push(row(ref, d.toISOString().slice(0,10), desc, amt));
+  });
+
+  // 2) constant offset +2.50 (3 rows)
+  [
+    ['REF-1006','2026-01-10','Equipment Lease', 875.25],
+    ['REF-1007','2026-01-11','Insurance Premium', 420.00],
+    ['REF-1008','2026-01-12','Payroll Transfer', 1500.00],
+  ].forEach(([ref,date,desc,amt]) => {
+    ledger.push(row(ref,date,desc,amt));
+    bank.push(row(ref,date,desc, round2(amt+2.50)));
+  });
+
+  // 3) constant ratio 1.18x (3 rows)
+  [
+    ['REF-1009','2026-01-13','Utility Bill Payment', 210.00],
+    ['REF-1010','2026-01-14','Marketing Services', 1800.00],
+    ['REF-1011','2026-01-15','Software License', 600.00],
+  ].forEach(([ref,date,desc,amt]) => {
+    ledger.push(row(ref,date,desc,amt));
+    bank.push(row(ref,date,desc, round2(amt*1.18)));
+  });
+
+  // 4) sign flip (2 rows)
+  [
+    ['REF-1012','2026-01-16','Travel Reimbursement', 340.50],
+    ['REF-1013','2026-01-17','Vendor Payment - XYZ Ltd', 2200.00],
+  ].forEach(([ref,date,desc,amt]) => {
+    ledger.push(row(ref,date,desc,amt));
+    bank.push(row(ref,date,desc, -amt));
+  });
+
+  // 5) description case noise (2 rows) + whitespace noise (2 rows)
+  ledger.push(row('REF-1014','2026-01-18','Monthly Retainer Fee', 500.00));
+  bank.push(row('REF-1014','2026-01-18','MONTHLY RETAINER FEE', 500.00));
+  ledger.push(row('REF-1016','2026-01-19','Quarterly Audit Fee', 1200.00));
+  bank.push(row('REF-1016','2026-01-19','quarterly audit fee', 1200.00));
+
+  ledger.push(row('REF-1015','2026-01-19','  Client Refund  ', 500.00));
+  bank.push(row('REF-1015','2026-01-19','Client Refund', 500.00));
+  ledger.push(row('REF-1017','2026-01-19',' Legal Services ', 275.00));
+  bank.push(row('REF-1017','2026-01-19','Legal Services', 275.00));
+
+  // 6) digit transposition (2 rows)
+  ledger.push(row('REF-1018','2026-01-20','Contractor Invoice', 1234.00));
+  bank.push(row('REF-1018','2026-01-20','Contractor Invoice', 1243.00));
+  ledger.push(row('REF-1019','2026-01-20','Freight Charges', 3256.00));
+  bank.push(row('REF-1019','2026-01-20','Freight Charges', 3265.00));
+
+  // 7) rounding noise (2 rows)
+  ledger.push(row('REF-1020','2026-01-21','Currency Conversion Fee', 500.00));
+  bank.push(row('REF-1020','2026-01-21','Currency Conversion Fee', 500.0038));
+  ledger.push(row('REF-1021','2026-01-21','Bank Charge', 875.00));
+  bank.push(row('REF-1021','2026-01-21','Bank Charge', 874.9975));
+
+  // 8) duplicate key in ledger (same reference twice)
+  ledger.push(row('REF-1022','2026-01-22','Subscription Renewal', 99.00));
+  ledger.push(row('REF-1022','2026-01-22','Subscription Renewal (dup entry)', 99.00));
+  bank.push(row('REF-1022','2026-01-22','Subscription Renewal', 99.00));
+
+  // 9) punctuation orphans — same record, key written differently, won't auto-pair (2 pairs)
+  ledger.push(row('REF-2001','2026-01-23','Vendor Settlement', 100.00));
+  bank.push(row('REF2001','2026-01-23','Vendor Settlement', 100.00));
+  ledger.push(row('REF-2002','2026-01-23','Client Settlement', 220.00));
+  bank.push(row('REF 2002','2026-01-23','Client Settlement', 220.00));
+
+  // 10) genuinely missing on each side
+  ledger.push(row('REF-3001','2026-01-24','Petty Cash Reimbursement', 75.00)); // ledger only
+  bank.push(row('REF-4001','2026-01-24','Unidentified Bank Fee', 15.00));      // bank only
+
+  // 11) many-to-one: one bulk customer payment == sum of three partial settlements
+  //     (different reference numbers entirely — this is the "hard case", not a
+  //     punctuation orphan — so it only resolves with many-to-one matching on.)
+  ledger.push(row('REF-6001','2026-01-25','Bulk Customer Settlement', 450.00));
+  bank.push(row('REF-6001-A','2026-01-25','Partial Settlement 1', 150.00));
+  bank.push(row('REF-6001-B','2026-01-25','Partial Settlement 2', 150.00));
+  bank.push(row('REF-6001-C','2026-01-25','Partial Settlement 3', 150.00));
+
+  return { ledger, bank };
+}
+
+/* ---------------------------------------------------------
+   WIRE UP
+--------------------------------------------------------- */
+function init(){
+  renderStepper();
+  setupThemeToggle();
+  setupUploadStep();
+  setupConfigureStep();
+  $('#btn-back-configure').addEventListener('click', () => goToStep(1));
+  $('#btn-export-current').addEventListener('click', exportCurrentView);
+  $('#table-search').addEventListener('input', (e) => { state.tableSearch = e.target.value; renderTable(); });
+  $('#btn-export-all').addEventListener('click', exportAllBreaks);
+  $('#btn-export-certificate').addEventListener('click', exportCertificate);
+  // The XLSX library loads from a CDN via a blocking <script> tag above —
+  // by the time DOMContentLoaded fires, that request has either succeeded
+  // or failed, so this check is reliable (not a race). When it's missing,
+  // say so up front rather than letting a user discover it as a cryptic
+  // parse error after picking a file.
+  if (typeof XLSX === 'undefined'){
+    const notice = $('#xlsx-notice');
+    if (notice) notice.hidden = false;
+  }
+  goToStep(0);
+}
+
+document.addEventListener('DOMContentLoaded', init);
+
+})();
+
+</script>
+</body>
+</html>
